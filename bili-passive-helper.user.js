@@ -3,7 +3,7 @@
 // @name:zh-CN         Bilibili 最高画质下载栏（原图・长图・Live图・干净BV网址・已下载记忆）
 // @name:en            Bilibili Passive Media Helper (Lossless Photos, LivePhoto, Clean BV URL & Local Memory)
 // @namespace          local.bilibili.media
-// @version            1.1.0
+// @version            1.1.1
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/bili-passive-helper
@@ -398,10 +398,13 @@
     if (typeof raw !== 'string') return '';
     let u = raw
       .trim()
-      .replace(/\\u0026/gi, '&')
-      .replace(/\\u003d/gi, '=')
-      .replace(/\\\//g, '/')
-      .replace(/&amp;/gi, '&');
+      .replace(/\\u0026|\\u003d|\\\/|&amp;/gi, (m) => {
+        const k = m.toLowerCase();
+        if (k === '\\u0026' || k === '&amp;') return '&';
+        if (k === '\\u003d') return '=';
+        if (k === '\\/') return '/';
+        return m;
+      });
     if (!u || /^(?:blob|data|javascript):/i.test(u)) return '';
     if (u.startsWith('//')) u = 'https:' + u;
     else if (u.startsWith('http://')) u = 'https://' + u.slice(7);
