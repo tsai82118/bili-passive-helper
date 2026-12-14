@@ -1,0 +1,135 @@
+name: "Bug Report / 問題回報"
+description: "Report a reproducible bug in Bilibili Passive Media Helper. / 回報可重現的異常、防盜鏈問題、寬屏異常或解析錯誤。"
+title: "[Bug]: "
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! / 感謝回報問題！
+
+        **Before submitting / 提交前請先確認：**
+        - Check whether this issue has already been reported. / 先搜尋現有 Issues 避免重複回報。
+        - Read `README.md` and `CONTRIBUTING.md`. / 已閱讀說明文件與貢獻指南。
+        - **NEVER** paste Bilibili cookies (`SESSDATA`, `bili_jct`, `DedeUserID`, `buvid*`), private post URLs, personal tokens, or saved `.html` captures. / **切勿**貼上任何 B 站 Cookie（`SESSDATA`、`bili_jct`、`DedeUserID`、`buvid*`）、私人貼文連結或個人隱私資訊。
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Pre-submission Checklist / 提交前確認"
+      options:
+        - label: "I have checked existing issues. / 我已搜尋確認沒有重複的 Issue。"
+          required: true
+        - label: "I have removed all sensitive information (cookies, SESSDATA/bili_jct/DedeUserID, private URLs, personal handles) from logs and screenshots. / 我已移除日誌與截圖中的所有敏感與隱私資訊。"
+          required: true
+        - label: "I am using the latest released version of the script. / 我已更新至最新發佈版本。"
+          required: true
+
+  - type: input
+    id: script-version
+    attributes:
+      label: "Script Version / 腳本版本"
+      placeholder: "e.g. 1.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: browser
+    attributes:
+      label: "Browser / 瀏覽器"
+      options:
+        - "Firefox"
+        - "Chrome"
+        - "Microsoft Edge"
+        - "Brave / Vivaldi / Other Chromium"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: manager
+    attributes:
+      label: "Userscript Manager / 腳本管理器"
+      options:
+        - "Tampermonkey"
+        - "Violentmonkey"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: login-state
+    attributes:
+      label: "Bilibili Login State / B 站登入狀態"
+      options:
+        - "Logged in / 已登入"
+        - "Visitor / Logged out / 訪客或未登入"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: media-type
+    attributes:
+      label: "Affected Page or Media Type / 受影響頁面或媒體類型"
+      options:
+        - "Opus Post (/opus/*) / 圖文動態頁"
+        - "Dynamic Feed or Post (t.bilibili.com) / 動態流或動態詳情"
+        - "Read Article (/read/cv*) / 專欄文章"
+        - "Video / Multi-P / List (/video/*, /list/*) / 影片或合集分P頁"
+        - "Bangumi (/bangumi/play/*) / 番劇頁"
+        - "Live Photo (.mov / .mp4) / 實況動態短片"
+        - "Repost / Embedded Video Card / 轉發原博或動態附帶影片"
+        - "Lightbox / Inline Feed Viewer / 大圖燈箱或行內看圖器"
+        - "Space Page (space.bilibili.com) / 作者空間頁"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: feature
+    attributes:
+      label: "Affected Feature / 受影響功能"
+      options:
+        - "Background Photo Viewer (🖼️ 背景開原圖) / 同源背景開原圖"
+        - "Batch Photo / Live / All Save & Status Bar / 批次另存與進度狀態列"
+        - "Selective Retry / Open Failed Items / 僅重試或開啟失敗項目"
+        - "Lossless @-Suffix Stripping & Multi-CDN Fallback / 無損原圖還原與多節點備援"
+        - "Live Photo Extraction & Signed CDN Handling / Live 短片擷取與簽名保護"
+        - "Clean BV/EP / Full-Series / Author Space URL Copy / 乾淨網址與作者空間複製"
+        - "Opt-In State-Aware Auto-Widescreen / 選配狀態感知自動寬屏"
+        - "Downloaded Badge / JSON Export-Import / 已下載標記與紀錄匯出匯入"
+        - "Manual API Lookup (⚠️ 查API / 查原博) / 手動查 API 與熔斷"
+        - "Floating UI / Lightbox Auto-Popup / 懸浮介面與燈箱彈出"
+        - "Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Bug Description / 問題描述"
+      description: "Describe what happened and what you expected instead. / 請說明實際發生的狀況（例如 HTTP 狀態碼、風控碼或狀態列訊息）與預期行為。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Steps to Reproduce / 重現步驟"
+      placeholder: |
+        1. Open a supported Bilibili page (e.g. /opus/*, /video/*, /bangumi/play/*, or dynamic feed).
+        2. Wait for the floating panel to detect media.
+        3. Click ...
+        4. Observe the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Error Messages / Sanitized Logs / 錯誤訊息或去敏日誌（選填）"
+      description: "Optional. Remove cookies (SESSDATA/bili_jct/DedeUserID), private URLs, personal usernames, and signed CDN parameters before submitting. / 選填。貼上前請務必移除 Cookie、私人網址、個人帳號名與帶簽名的 CDN 連結。"
+      render: text
+    validations:
+      required: false
