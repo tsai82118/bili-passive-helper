@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-15
+### Added
+- **動態瀑布流影片／番劇自動彈出**：在動態首頁（`t.bilibili.com`）與空間動態瀑布流瀏覽時，新增 `cache.videoKeyToPostId` 被動反查索引與 `detectActiveFeedMedia()` 分層偵測（全螢幕燈箱／行內看圖器優先，其次聚焦或滑鼠懸停的 `.bili-dyn-item` 影片卡片 `a.bili-dyn-card-video`、番劇卡片 `.bili-dyn-card-pgc`、行內 `/video/` 與 `/bangumi/play/` 連結及圖集預覽），自動彈出懸浮列以一鍵複製乾淨 BV／EP 與作者空間網址、另存無損封面及共用影片已下載標記，離開媒體卡片後自動收合並尊重手動收合狀態。
+
+### Changed
+- **純影片頁 8 秒靜默自動收合改為互動取消**：於 `https://www.bilibili.com/video/...` 播放頁面點擊下載助手面板上的任何按鈕（或 `✓ 已下載` 徽章）時，立即取消該支影片的 8 秒自動收合；若未點擊任何按鈕則維持累積播放滿 8 秒後靜默收合，SPA 切換新影片後重新計時。
+
 ## [1.1.1] - 2026-12-15
 ### Fixed
 - 修復 CodeQL `js/double-escaping`（CWE-116）靜態分析警示：將 `normalizeUrl` 的多段串接 `.replace()` 重構為單次掃描回呼 `.replace(/\\u0026|\\u003d|\\\/|&amp;/gi, ...)`，消除如 `\u0026amp;` 經二次反跳脫的潛在風險。

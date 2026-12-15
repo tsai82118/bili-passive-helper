@@ -3,7 +3,7 @@
 // @name:zh-CN         Bilibili 最高画质下载栏（原图・长图・Live图・干净BV网址・已下载记忆）
 // @name:en            Bilibili Passive Media Helper (Lossless Photos, LivePhoto, Clean BV URL & Local Memory)
 // @namespace          local.bilibili.media
-// @version            1.1.1
+// @version            1.2.0
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/bili-passive-helper
@@ -573,6 +573,7 @@
     postsById: new Map(),       // opusId / dynamicId / "cv12345" -> PostRecord
     videosByKey: new Map(),     // "BV..." / "av..." / "ep..." / "ss..." -> VideoRecord
     imgPathToPostId: new Map(), // normalizedImagePathKey -> postId（供動態流燈箱反查原博）
+    videoKeyToPostId: new Map(), // "BV..." / "av..." / "ep..." / "ss..." -> postId（供動態流影片卡片反查完整快取）
     passiveLiveByPage: new Map(), // pageKey -> [LiveItem]（相簿 DOM <video> 被動兜底）
   };
 
@@ -790,6 +791,20 @@
       cleanUrl,
       source: lv.source || '',
     });
+    if (post.id) {
+      const vKeys = [];
+      if (parsed.bvid) vKeys.push(parsed.bvid);
+      if (parsed.aid) vKeys.push(`av${parsed.aid}`);
+      if (parsed.epId) vKeys.push(`ep${parsed.epId}`);
+      if (parsed.ssId && !parsed.epId) vKeys.push(`ss${parsed.ssId}`);
+      for (const vk of vKeys) {
+        if (cache.videoKeyToPostId.size > 2000) {
+          const firstKey = cache.videoKeyToPostId.keys().next().value;
+          if (firstKey) cache.videoKeyToPostId.delete(firstKey);
+        }
+        cache.videoKeyToPostId.set(vk, post.id);
+      }
+    }
   };
 
   // ====== 圖片 / Live Photo / 附帶影片 JSON 提取 ======
@@ -1693,31 +1708,164 @@
     return out;
   };
 
-  // 動態首頁／空間頁：偵測固定全螢幕燈箱 與 B 站行內展開看圖器 (.bili-album__watch__content img)
-  const detectActiveLightbox = () => {
+  // 動態首頁／空間頁：偵測固定全螢幕燈箱、行內展開看圖器，以及動態流瀑布卡片中的圖片與影片連結
+  let hoveredFeedItem = null;
+
+  const isElementVisibleInViewport = (el, vw, vh, minW = 1, minH = 1) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < minW || rect.height < minH) return null;
+    if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) return null;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return null;
+    return rect;
+  };
+
+  const extractFeedCardMeta = (card, inRepost = false) => {
+    let postId = '';
+    let author = '';
+    let uid = '';
+    let createdAt = '';
+    if (!card) return { postId, author, uid, createdAt };
+
+    const did = card.getAttribute?.('data-did');
+    if (did && /^\d{6,}$/.test(did)) postId = did;
+
+    if (!postId) {
+      for (const el of card.querySelectorAll('[data-url]')) {
+        const du = el.getAttribute('data-url') || '';
+        const om = du.match(/\/opus\/(\d{6,})|t\.bilibili\.com\/(\d{6,})/);
+        if (om) { postId = om[1] || om[2]; break; }
+      }
+    }
+
+    if (inRepost) {
+      const origNameEl = card.querySelector('.bili-dyn-content__orig.reference .dyn-orig-author__name');
+      if (origNameEl) author = (origNameEl.textContent || '').trim();
+    }
+    if (!author) {
+      const nameEl = card.querySelector('.bili-dyn-title__text, .opus-module-author__name');
+      if (nameEl) author = (nameEl.textContent || '').trim();
+    }
+    const timeEl = card.querySelector('.bili-dyn-time, .opus-module-author__pub__text');
+    if (timeEl) createdAt = (timeEl.textContent || '').trim();
+
+    // 僅從作者區連結抓取 UID，避免誤抓內文 @mention 對象的 space.bilibili.com 連結
+    const authorScope = inRepost
+      ? card.querySelector('.bili-dyn-content__orig.reference .dyn-orig-author') || card
+      : card;
+    const uidSelectors = [
+      '.bili-dyn-item__header a[href*="space.bilibili.com/"]',
+      '.bili-dyn-item__avatar a[href*="space.bilibili.com/"]',
+      '.dyn-orig-author a[href*="space.bilibili.com/"]',
+      '.opus-module-author a[href*="space.bilibili.com/"]',
+      '.bili-dyn-item__header [data-user-profile-id]',
+      '.bili-dyn-title__text[data-user-profile-id]',
+    ];
+    for (const sel of uidSelectors) {
+      const el = authorScope.querySelector(sel) || card.querySelector(sel);
+      if (!el) continue;
+      const href = el.getAttribute('href') || '';
+      const hm = href.match(/space\.bilibili\.com\/(\d+)/);
+      if (hm) { uid = hm[1]; break; }
+      const pid = (el.getAttribute('data-user-profile-id') || '').trim();
+      if (/^\d+$/.test(pid)) { uid = pid; break; }
+    }
+
+    if (!postId) {
+      for (const a of card.querySelectorAll('a[href]')) {
+        const href = a.href || a.getAttribute('href') || '';
+        const om = href.match(/\/opus\/(\d{6,})|t\.bilibili\.com\/(\d{6,})/);
+        if (om) { postId = om[1] || om[2]; break; }
+      }
+    }
+
+    return { postId, author, uid, createdAt };
+  };
+
+  const extractFeedVideoFromCard = (card, vw, vh) => {
+    if (!card) return null;
+    const scope = card.querySelector('.bili-dyn-item__body') || card;
+    const candidates = [
+      ...scope.querySelectorAll('a.bili-dyn-card-video[href], .bili-dyn-card-pgc a[href]'),
+      ...scope.querySelectorAll('a[href*="/video/"], a[href*="/bangumi/play/"], [data-url*="/video/"], [data-url*="/bangumi/play/"]'),
+    ];
+    const seenEls = new Set();
+    for (const el of candidates) {
+      if (!el || seenEls.has(el)) continue;
+      seenEls.add(el);
+      if (el.closest(`.bili-dyn-ads, .bili-comment-container, bili-comments, #comment, .comment-container, .reply-list, #${PANEL_ROOT_ID}`)) {
+        continue;
+      }
+      const rawUrl = el.href || el.getAttribute?.('href') || el.getAttribute?.('data-url') || '';
+      const ref = parseBiliVideoRef(rawUrl);
+      if (!ref) continue;
+      const rect = isElementVisibleInViewport(el, vw, vh, 40, 14);
+      if (!rect) continue;
+
+      const videoKey = ref.bvid || (ref.aid ? `av${ref.aid}` : '') || (ref.epId ? `ep${ref.epId}` : '') || (ref.ssId ? `ss${ref.ssId}` : '');
+      const titleEl = el.querySelector('.bili-dyn-card-video__title') || (el.classList?.contains('bili-dyn-card-video') ? null : el);
+      const title = (titleEl?.textContent || el.getAttribute?.('title') || '').trim();
+      const coverImg = el.querySelector('.bili-dyn-card-video__cover img');
+      const rawCover = coverImg ? (coverImg.getAttribute('data-src') || coverImg.currentSrc || coverImg.src || '') : '';
+      const coverUrl = rawCover && !isNonContentBiliImage(rawCover) ? stripBiliImageSuffix(rawCover) : '';
+      const inRepost = Boolean(el.closest('.bili-dyn-content__orig.reference'));
+      const meta = extractFeedCardMeta(card, inRepost);
+      const postId = (videoKey && cache.videoKeyToPostId.get(videoKey)) || meta.postId;
+
+      return {
+        ...ref,
+        videoKey,
+        title,
+        coverUrl,
+        postId,
+        author: meta.author,
+        uid: meta.uid,
+        createdAt: meta.createdAt,
+        isRepost: inRepost,
+        rect,
+      };
+    }
+    return null;
+  };
+
+  const buildLightboxFromImage = (img, container, cardOverride = null) => {
+    const origUrl = stripBiliImageSuffix(img.currentSrc || img.src || img.getAttribute('data-src') || '');
+    const pathKey = normalizedImagePathKey(origUrl);
+    const card = cardOverride || img.closest('.bili-dyn-item, .bili-dyn-list__item, [data-did]') || container;
+    const inRepost = Boolean(img.closest('.bili-dyn-content__orig.reference'));
+    const meta = extractFeedCardMeta(card, inRepost);
+    const postId = (pathKey && cache.imgPathToPostId.get(pathKey)) || meta.postId;
+    return {
+      origUrl,
+      pathKey,
+      postId,
+      author: meta.author,
+      uid: meta.uid,
+      createdAt: meta.createdAt,
+      width: Number(img.naturalWidth) || 0,
+      height: Number(img.naturalHeight) || 0,
+    };
+  };
+
+  const detectActiveFeedMedia = () => {
     try {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
       const imgs = document.querySelectorAll('img[src*="hdslb.com"], img[src*="biliimg.com"]');
-      let best = null;
-      let bestArea = 0;
 
+      // 優先級 1：真實大圖燈箱 / 展開中的行內看圖器 (.bili-album__watch)
+      let bestModal = null;
+      let bestModalArea = 0;
       for (const img of imgs) {
         if (!img.src || isNonContentBiliImage(img.src)) continue;
         if (img.closest(`#${PANEL_ROOT_ID}`)) continue;
+        const rect = isElementVisibleInViewport(img, vw, vh, 180, 150);
+        if (!rect) continue;
 
-        const rect = img.getBoundingClientRect();
-        if (rect.width < 180 || rect.height < 150) continue;
-        if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) continue;
-
-        const stImg = getComputedStyle(img);
-        if (stImg.display === 'none' || stImg.visibility === 'hidden' || Number(stImg.opacity) === 0) continue;
-
-        // 類型 1：B 站動態流行內展開看圖器
         let container = img.closest('.bili-album__watch__content, .bili-album__watch, .bili-dyn-gallery__watch');
-        // 類型 2：全螢幕／固定定位燈箱
         if (!container) {
-          container = img.closest('.pswp, [role="dialog"], .bili-modal, [class*="lightbox"], [class*="Lightbox"], [class*="viewer"], [class*="Viewer"], [class*="preview"], [class*="Preview"]');
+          container = img.closest('.pswp, [role="dialog"], .bili-modal, [class*="lightbox"], [class*="Lightbox"], [class*="viewer"], [class*="Viewer"]');
         }
         if (!container) {
           let p = img.parentElement;
@@ -1737,53 +1885,100 @@
         if (cst.display === 'none' || cst.visibility === 'hidden' || Number(cst.opacity) === 0) continue;
 
         const area = rect.width * rect.height;
-        if (area > bestArea) {
-          bestArea = area;
-          best = { img, container };
+        if (area > bestModalArea) {
+          bestModalArea = area;
+          bestModal = { img, container };
+        }
+      }
+      if (bestModal) {
+        return { kind: 'lightbox', isModal: true, lightbox: buildLightboxFromImage(bestModal.img, bestModal.container) };
+      }
+
+      // 優先級 2：動態瀑布流中的可視卡片 (.bili-dyn-item)，依懸停卡片優先、否則取視野焦點卡片
+      const dynItems = document.querySelectorAll('.bili-dyn-item');
+      if (dynItems.length) {
+        const focusY = vh * 0.38;
+        const candidates = [];
+        for (const card of dynItems) {
+          if (card.closest(`.bili-dyn-ads, #${PANEL_ROOT_ID}`)) continue;
+          const cardRect = isElementVisibleInViewport(card, vw, vh, 120, 40);
+          if (!cardRect || cardRect.bottom <= 40 || cardRect.top >= vh - 40) continue;
+
+          // 檢查該卡片是否含正文預覽圖片（排除頭像、表情與裝飾）
+          let cardAlbImg = null;
+          let cardAlbRect = null;
+          const cardImgs = card.querySelectorAll('.bili-album__preview img, .bili-dyn-pic img, .bili-dyn-gallery__image img');
+          for (const img of cardImgs) {
+            const rawSrc = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+            if (!rawSrc || isNonContentBiliImage(rawSrc)) continue;
+            if (img.closest('.bili-dyn-item__avatar, .dyn-orig-author__face, .bili-rich-text-emoji, .bili-dyn-item__ornament, .dyn-blocked-mask')) continue;
+            const ir = isElementVisibleInViewport(img, vw, vh, 80, 80);
+            if (ir) { cardAlbImg = img; cardAlbRect = ir; break; }
+          }
+
+          const hasExplicitVideoCard = Boolean(card.querySelector('a.bili-dyn-card-video[href], .bili-dyn-card-pgc a[href]'));
+          const feedVideo = (!cardAlbImg || hasExplicitVideoCard) ? extractFeedVideoFromCard(card, vw, vh) : null;
+
+          if (feedVideo) {
+            candidates.push({ card, rect: feedVideo.rect, kind: 'feed_video', feedVideo });
+          } else if (cardAlbImg) {
+            candidates.push({
+              card,
+              rect: cardAlbRect,
+              kind: 'lightbox',
+              lightbox: buildLightboxFromImage(cardAlbImg, cardAlbImg.closest('.bili-album') || card, card),
+            });
+          }
+        }
+
+        if (candidates.length) {
+          const hoveredMatch = hoveredFeedItem
+            ? candidates.find((c) => c.card === hoveredFeedItem)
+            : null;
+          let chosen = hoveredMatch;
+          if (!chosen) {
+            let bestDist = Infinity;
+            for (const c of candidates) {
+              const midY = (c.rect.top + c.rect.bottom) / 2;
+              const dist = Math.abs(midY - focusY);
+              if (dist < bestDist) {
+                bestDist = dist;
+                chosen = c;
+              }
+            }
+          }
+          if (chosen?.kind === 'feed_video') {
+            return { kind: 'feed_video', isModal: false, feedVideo: chosen.feedVideo };
+          }
+          if (chosen?.kind === 'lightbox') {
+            return { kind: 'lightbox', isModal: false, lightbox: chosen.lightbox };
+          }
         }
       }
 
-      if (!best) return null;
-
-      const origUrl = stripBiliImageSuffix(best.img.currentSrc || best.img.src);
-      const pathKey = normalizedImagePathKey(origUrl);
-      let postId = (pathKey && cache.imgPathToPostId.get(pathKey)) || '';
-      let author = '';
-      let uid = '';
-      let createdAt = '';
-
-      // 嘗試從外層動態卡片抓取動態 ID、作者與時間
-      const card = best.img.closest('.bili-dyn-item, .bili-dyn-list__item, [data-did]') || best.container;
-      if (card) {
-        const did = card.getAttribute?.('data-did');
-        if (!postId && did && /^\d{6,}$/.test(did)) postId = did;
-        const nameEl = card.querySelector('.bili-dyn-title__text, .opus-module-author__name');
-        if (nameEl) author = (nameEl.textContent || '').trim();
-        const timeEl = card.querySelector('.bili-dyn-time, .opus-module-author__pub__text');
-        if (timeEl) createdAt = (timeEl.textContent || '').trim();
-        for (const a of card.querySelectorAll('a[href]')) {
-          const href = a.href || '';
-          if (!postId) {
-            const om = href.match(/\/opus\/(\d{6,})|t\.bilibili\.com\/(\d{6,})/);
-            if (om) postId = om[1] || om[2];
-          }
-          if (!uid) {
-            const um = href.match(/space\.bilibili\.com\/(\d+)/);
-            if (um) uid = um[1];
-          }
+      // 優先級 3：非動態卡片頁面的通用 preview 容器兜底
+      let bestFb = null;
+      let bestFbArea = 0;
+      for (const img of imgs) {
+        if (!img.src || isNonContentBiliImage(img.src)) continue;
+        if (img.closest(`#${PANEL_ROOT_ID}`)) continue;
+        const rect = isElementVisibleInViewport(img, vw, vh, 180, 150);
+        if (!rect) continue;
+        const container = img.closest('[class*="preview"], [class*="Preview"]');
+        if (!container) continue;
+        const cst = getComputedStyle(container);
+        if (cst.display === 'none' || cst.visibility === 'hidden' || Number(cst.opacity) === 0) continue;
+        const area = rect.width * rect.height;
+        if (area > bestFbArea) {
+          bestFbArea = area;
+          bestFb = { img, container };
         }
       }
+      if (bestFb) {
+        return { kind: 'lightbox', isModal: true, lightbox: buildLightboxFromImage(bestFb.img, bestFb.container) };
+      }
 
-      return {
-        origUrl,
-        pathKey,
-        postId,
-        author,
-        uid,
-        createdAt,
-        width: Number(best.img.naturalWidth) || 0,
-        height: Number(best.img.naturalHeight) || 0,
-      };
+      return null;
     } catch {
       return null;
     }
@@ -1843,6 +2038,9 @@
     let video = null;
     let lightbox = null;
     let isLightbox = false;
+    let isModalLightbox = false;
+    let feedVideo = null;
+    let isFeedVideo = false;
 
     if (pageId.kind === 'opus' || pageId.kind === 'dynamic') {
       post = cache.postsById.get(pageId.id) || null;
@@ -1859,12 +2057,54 @@
         (pageId.ssId && cache.videosByKey.get(`ss${pageId.ssId}`)) ||
         null;
     } else {
-      lightbox = detectActiveLightbox();
-      if (lightbox) {
+      const active = detectActiveFeedMedia();
+      if (active?.kind === 'lightbox') {
+        lightbox = active.lightbox;
         isLightbox = true;
+        isModalLightbox = Boolean(active.isModal);
         if (lightbox.postId && cache.postsById.has(lightbox.postId)) {
           post = cache.postsById.get(lightbox.postId);
         }
+      } else if (active?.kind === 'feed_video') {
+        feedVideo = active.feedVideo;
+        isFeedVideo = true;
+        if (feedVideo.postId && cache.postsById.has(feedVideo.postId)) {
+          post = cache.postsById.get(feedVideo.postId);
+        }
+        const cachedVid =
+          (feedVideo.bvid && cache.videosByKey.get(feedVideo.bvid)) ||
+          (feedVideo.aid && cache.videosByKey.get(`av${feedVideo.aid}`)) ||
+          (feedVideo.epId && cache.videosByKey.get(`ep${feedVideo.epId}`)) ||
+          (feedVideo.ssId && cache.videosByKey.get(`ss${feedVideo.ssId}`)) ||
+          null;
+        const matchedLinked =
+          post?.linkedVideos?.find(
+            (lv) =>
+              (feedVideo.bvid && lv.bvid === feedVideo.bvid) ||
+              (feedVideo.epId && lv.epId === feedVideo.epId) ||
+              lv.cleanUrl === feedVideo.cleanUrl
+          ) || null;
+        const mergedCover = cachedVid?.coverUrl || matchedLinked?.coverUrl || feedVideo.coverUrl || '';
+        video = {
+          kind: feedVideo.kind || cachedVid?.kind || matchedLinked?.kind || 'video',
+          bvid: feedVideo.bvid || cachedVid?.bvid || matchedLinked?.bvid || '',
+          aid: feedVideo.aid || cachedVid?.aid || matchedLinked?.aid || '',
+          epId: feedVideo.epId || cachedVid?.epId || matchedLinked?.epId || '',
+          ssId: feedVideo.ssId || cachedVid?.ssId || matchedLinked?.ssId || '',
+          title: feedVideo.title || matchedLinked?.title || cachedVid?.title || '',
+          author: post?.mediaOwnerName || post?.author || feedVideo.author || cachedVid?.author || '',
+          uid: post?.mediaOwnerUid || post?.uid || feedVideo.uid || cachedVid?.uid || '',
+          createdAt: post?.mediaOriginCreatedAt || post?.createdAt || feedVideo.createdAt || cachedVid?.createdAt || '',
+          coverUrl: mergedCover,
+          coverFallbackUrls: cachedVid?.coverFallbackUrls?.length
+            ? cachedVid.coverFallbackUrls
+            : mergedCover
+            ? buildHdslbFallbackUrls(mergedCover)
+            : [],
+          pages: cachedVid?.pages || [],
+          isChargingOnly: Boolean(post?.isChargingOnly || cachedVid?.isChargingOnly),
+          playSummary: cachedVid?.playSummary || null,
+        };
       }
     }
 
@@ -1943,6 +2183,7 @@
       domPostFb?.author ||
       domVidFb?.author ||
       lightbox?.author ||
+      feedVideo?.author ||
       '';
     const uid =
       post?.mediaOwnerUid ||
@@ -1951,8 +2192,9 @@
       domPostFb?.uid ||
       domVidFb?.uid ||
       lightbox?.uid ||
+      feedVideo?.uid ||
       '';
-    const title = post?.title || video?.title || domPostFb?.title || domVidFb?.title || '';
+    const title = post?.title || video?.title || domPostFb?.title || domVidFb?.title || feedVideo?.title || '';
     const createdAt =
       post?.mediaOriginCreatedAt ||
       post?.createdAt ||
@@ -1960,6 +2202,7 @@
       domPostFb?.createdAt ||
       domVidFb?.createdAt ||
       lightbox?.createdAt ||
+      feedVideo?.createdAt ||
       '';
     const idLabel =
       video?.bvid ||
@@ -1973,6 +2216,7 @@
       (pageId.cvId ? `cv${pageId.cvId}` : '') ||
       pageId.id ||
       lightbox?.postId ||
+      feedVideo?.postId ||
       (lightbox?.pathKey ? lightbox.pathKey.split('/').pop().replace(/\.[^.]+$/, '').slice(0, 14) : '');
 
     const isChargingOnly = Boolean(post?.isChargingOnly || video?.isChargingOnly || domPostFb?.isChargingOnly);
@@ -1980,7 +2224,7 @@
       ? { type: 'charging', label: '充電專屬' }
       : post?.visibility && post.visibility.type !== 'unknown'
       ? post.visibility
-      : pageId.kind === 'video' || pageId.kind === 'bangumi'
+      : pageId.kind === 'video' || pageId.kind === 'bangumi' || (isFeedVideo && video)
       ? { type: 'public', label: '公開' }
       : { type: 'unknown', label: '' };
 
@@ -1990,6 +2234,9 @@
       video,
       lightbox,
       isLightbox,
+      isModalLightbox,
+      feedVideo,
+      isFeedVideo,
       author,
       uid,
       title,
@@ -2074,7 +2321,7 @@
   };
 
   const getManualApiTarget = (bundle) => {
-    const { pageId, lightbox } = bundle;
+    const { pageId, lightbox, isFeedVideo, video } = bundle;
     if (pageId.kind === 'opus' && pageId.id) {
       return {
         key: `opus:${pageId.id}`,
@@ -2107,6 +2354,20 @@
       }
       if (pageId.ssId) {
         return { key: `ss:${pageId.ssId}`, url: `https://api.bilibili.com/pgc/view/web/season?season_id=${encodeURIComponent(pageId.ssId)}` };
+      }
+    }
+    if (isFeedVideo && video) {
+      if (video.bvid) {
+        return { key: `bv:${video.bvid}`, url: `https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(video.bvid)}` };
+      }
+      if (video.aid) {
+        return { key: `av:${video.aid}`, url: `https://api.bilibili.com/x/web-interface/view?aid=${encodeURIComponent(video.aid)}` };
+      }
+      if (video.epId) {
+        return { key: `ep:${video.epId}`, url: `https://api.bilibili.com/pgc/view/web/season?ep_id=${encodeURIComponent(video.epId)}` };
+      }
+      if (video.ssId) {
+        return { key: `ss:${video.ssId}`, url: `https://api.bilibili.com/pgc/view/web/season?season_id=${encodeURIComponent(video.ssId)}` };
       }
     }
     if (lightbox?.postId) {
@@ -2232,7 +2493,7 @@
   };
 
   const getRecommendation = (bundle) => {
-    const { pageId, post, video, photos, liveVideos, linkedVideos, isLightbox, isChargingOnly } = bundle;
+    const { pageId, post, video, photos, liveVideos, linkedVideos, isLightbox, isFeedVideo, isChargingOnly } = bundle;
     const comp = getCompositionInfo(bundle);
 
     if (pageId.kind === 'video' || pageId.kind === 'bangumi') {
@@ -2243,6 +2504,14 @@
       return {
         mode: 'video',
         reason: `${qualNote} → 建議一鍵複製乾淨網址交給帶 Cookie 的 yt-dlp（亦可直接另存無損封面）`,
+        comp,
+      };
+    }
+
+    if (isFeedVideo && video) {
+      return {
+        mode: 'video',
+        reason: '已偵測動態流影片卡片 → 一鍵複製乾淨網址交給 yt-dlp（亦可另存無損封面或標記已下載）',
         comp,
       };
     }
@@ -3351,11 +3620,12 @@
     const url = fullSeries ? bundle.cleanUrls.fullSeries : bundle.cleanUrls.current;
     copyText(url);
 
-    const isVid = bundle.pageId.kind === 'video' || bundle.pageId.kind === 'bangumi';
+    const isVid = bundle.pageId.kind === 'video' || bundle.pageId.kind === 'bangumi' || Boolean(bundle.isFeedVideo && bundle.video);
     if (isVid) {
       lastCopiedVideoKey = getPostOwnerKey(bundle);
+      const vidKind = bundle.video?.kind === 'bangumi' || bundle.pageId.kind === 'bangumi' ? '番劇(yt-dlp)' : '影片(yt-dlp)';
       if (getAutoMarkVideoCopy()) {
-        markBundleDownloaded(bundle, bundle.pageId.kind === 'bangumi' ? '番劇(yt-dlp)' : '影片(yt-dlp)', 1);
+        markBundleDownloaded(bundle, vidKind, 1);
         updateUi();
         showToast(`✓ 已複製乾淨網址並自動標記已下載：${url}`);
         return;
@@ -3372,14 +3642,14 @@
     const author = String(bundle?.author || '').trim();
     if (!/^\d+$/.test(uid)) uid = '';
 
-    // 若目前頁面本身就在 space.bilibili.com/<uid>
-    if (!uid && /^space\.bilibili\.com$/i.test(location.hostname)) {
+    // 若目前頁面本身就在 space.bilibili.com/<uid>（排除動態流卡片已明確聚焦其他作者的情況）
+    if (!uid && !bundle?.isFeedVideo && !bundle?.isLightbox && /^space\.bilibili\.com$/i.test(location.hostname)) {
       const sm = location.pathname.match(/^\/(\d+)(?:\/|$)/);
       if (sm) uid = sm[1];
     }
 
-    // DOM 兜底：優先抓作者名稱／頭像的空間連結或 data-user-profile-id（排除留言區與頂欄）
-    if (!uid) {
+    // DOM 兜底：優先抓作者名稱／頭像的空間連結或 data-user-profile-id（動態流卡片模式下不跨卡亂抓）
+    if (!uid && !bundle?.isFeedVideo && !bundle?.isLightbox) {
       const selectors = [
         '.up-name[href*="space.bilibili.com/"]',
         '.staff-name[href*="space.bilibili.com/"]',
@@ -3530,6 +3800,10 @@
         ? '影片(yt-dlp)'
         : bundle.pageId.kind === 'bangumi'
         ? '番劇(yt-dlp)'
+        : bundle.isFeedVideo && bundle.video
+        ? bundle.video.kind === 'bangumi'
+          ? '番劇(yt-dlp)'
+          : '影片(yt-dlp)'
         : bundle.photos.length
         ? '照片'
         : '動態';
@@ -3733,7 +4007,11 @@
       cursor: 'pointer', lineHeight: '1.2', whiteSpace: 'nowrap',
     }, label);
     btn.type = 'button';
-    btn.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!IS_BG_VIEWER_TAB && ui.panel?.contains(btn)) cancelVideoAutoCollapseForCurrentVideo();
+      onClick();
+    });
     return btn;
   };
 
@@ -3814,6 +4092,7 @@
       bundle.pageId?.id ||
       bundle.lightbox?.postId ||
       bundle.lightbox?.pathKey ||
+      bundle.feedVideo?.videoKey ||
       location.pathname
     );
   };
@@ -3925,14 +4204,7 @@
   const setCollapsed = (collapsed, manual = false) => {
     if (manual) {
       ui.userCollapsed = collapsed;
-      if (!collapsed) {
-        const curVidKey = getPureVideoAutoCollapseKey();
-        if (curVidKey) {
-          videoAutoCollapseState.cancelledKey = curVidKey;
-          if (videoAutoCollapseState.collapsedKey === curVidKey) videoAutoCollapseState.collapsedKey = '';
-          stopVideoAutoCollapseTimer();
-        }
-      }
+      if (!collapsed) cancelVideoAutoCollapseForCurrentVideo();
     }
     if (!ui.panel || !ui.miniBtn) return;
     ui.panel.style.display = collapsed ? 'none' : 'flex';
@@ -3971,6 +4243,12 @@
       border: '1px solid rgba(251, 114, 153, 0.28)', borderRadius: '10px',
       boxShadow: '0 6px 20px rgba(0,0,0,0.45)', fontSize: '12px',
     });
+    panel.addEventListener('click', (e) => {
+      const t = e.target;
+      if (t && t instanceof Element && (t.closest('button') || t === dlBadge)) {
+        cancelVideoAutoCollapseForCurrentVideo();
+      }
+    }, true);
 
     const header = makeEl('div', {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -3997,6 +4275,7 @@
     }, '✓ 已下載');
     dlBadge.addEventListener('click', (e) => {
       e.stopPropagation();
+      cancelVideoAutoCollapseForCurrentVideo();
       if (confirm('要清除本篇的「✓ 已下載」標記嗎？')) handleClearCurrentDownloaded();
     });
     const badge = makeEl('span', {
@@ -4208,8 +4487,8 @@
     }
   };
 
-  let lastLightboxActive = false;
-  let lastLightboxSig = '';
+  let lastFeedActive = false;
+  let lastFeedSig = '';
 
   const updateUi = () => {
     if (!ui.root || !document.body?.contains(ui.root)) {
@@ -4221,23 +4500,31 @@
     const ownerKey = getPostOwnerKey(bundle);
     if (ui.stickyToastOwnerKey && ownerKey !== ui.stickyToastOwnerKey) hideToast();
 
-    const { pageId, post, video, lightbox, isLightbox, author, uid, title, idLabel, createdAt, cleanUrls, photos, liveVideos, linkedVideos, videoCoverPhoto, isChargingOnly, visibility } = bundle;
+    const { pageId, post, video, lightbox, isLightbox, isModalLightbox, feedVideo, isFeedVideo, author, uid, title, idLabel, createdAt, cleanUrls, photos, liveVideos, linkedVideos, videoCoverPhoto, isChargingOnly, visibility } = bundle;
     const isDetailPage = pageId.kind !== 'other';
     const isVideoPage = pageId.kind === 'video' || pageId.kind === 'bangumi';
+    const isFeedActive = Boolean(isLightbox || isFeedVideo);
+    const hasVideoTarget = isVideoPage || Boolean(isFeedVideo && video);
 
-    // 燈箱自動彈出前景，關閉燈箱後自動收合回 Bili ⬇ 藥丸
+    // 燈箱／動態流影音卡片自動彈出前景，離開媒體卡片後自動收合回 Bili ⬇ 藥丸
     const curPureVidKey = getPureVideoAutoCollapseKey();
     const isAutoCollapsed = Boolean(curPureVidKey && videoAutoCollapseState.collapsedKey === curPureVidKey);
-    if (isLightbox && !lastLightboxActive) {
+    if (isModalLightbox && !lastFeedActive) {
       ui.userCollapsed = false;
       setCollapsed(false, false);
-    } else if (!isLightbox && lastLightboxActive && !isDetailPage && !ui.userCollapsed) {
+    } else if (isFeedActive && !lastFeedActive && !ui.userCollapsed) {
+      setCollapsed(false, false);
+    } else if (!isFeedActive && lastFeedActive && !isDetailPage && !ui.userCollapsed) {
       setCollapsed(true, false);
     } else if (!ui.userCollapsed && !isAutoCollapsed) {
-      setCollapsed(!(isDetailPage || isLightbox), false);
+      setCollapsed(!(isDetailPage || isFeedActive), false);
     }
-    lastLightboxActive = isLightbox;
-    lastLightboxSig = isLightbox ? (lightbox?.origUrl || '') : '';
+    lastFeedActive = isFeedActive;
+    lastFeedSig = isLightbox
+      ? `lb:${lightbox?.origUrl || ''}`
+      : isFeedVideo
+      ? `fv:${feedVideo?.videoKey || ''}:${feedVideo?.postId || ''}`
+      : '';
 
     // 已下載徽章
     const dlRec = getDownloadedRecord(bundle);
@@ -4291,8 +4578,10 @@
       ui.privBadge.textContent = `🔒 受限${shortAuthor}`;
       ui.privBadge.style.background = 'rgba(235, 87, 87, 0.22)';
       ui.privBadge.style.color = '#ff9c9c';
-    } else if (isVideoPage) {
-      ui.privBadge.textContent = `${pageId.kind === 'bangumi' ? '📺 番劇' : '🎬 影片'}${shortAuthor}`;
+    } else if (hasVideoTarget) {
+      ui.privBadge.textContent = isFeedVideo
+        ? `${video?.kind === 'bangumi' ? '📺 動態番劇' : '🎬 動態影片'}${shortAuthor}`
+        : `${pageId.kind === 'bangumi' ? '📺 番劇' : '🎬 影片'}${shortAuthor}`;
       ui.privBadge.style.background = 'rgba(0, 174, 236, 0.22)';
       ui.privBadge.style.color = '#7dd3fc';
     } else if (isLightbox && !post) {
@@ -4310,10 +4599,10 @@
     }
 
     // 乾淨網址與多P按鈕
-    if (isVideoPage) {
-      ui.urlBtn.textContent = cleanUrls.p > 1 ? `🔗 複製網址 (P${cleanUrls.p})` : '🔗 複製乾淨網址';
+    if (hasVideoTarget) {
+      ui.urlBtn.textContent = isVideoPage && cleanUrls.p > 1 ? `🔗 複製網址 (P${cleanUrls.p})` : '🔗 複製乾淨網址';
       ui.urlBtn.style.background = '#00aeec';
-      ui.fullSeriesBtn.style.display = cleanUrls.p > 1 ? 'inline-block' : 'none';
+      ui.fullSeriesBtn.style.display = isVideoPage && cleanUrls.p > 1 ? 'inline-block' : 'none';
     } else {
       ui.urlBtn.textContent = '🔗 複製網址';
       ui.urlBtn.style.background = '#3a3a46';
@@ -4328,7 +4617,7 @@
       : '本頁尚未偵測到作者空間 UID';
 
     // 動態附帶影片按鈕
-    if (!isVideoPage && linkedVideos.length > 0) {
+    if (!hasVideoTarget && linkedVideos.length > 0) {
       ui.linkedVidBtn.style.display = 'inline-block';
       ui.linkedVidBtn.textContent = linkedVideos.length > 1 ? `🎬 複製附帶影片 (${linkedVideos.length})` : '🎬 複製附帶影片';
     } else {
@@ -4345,7 +4634,7 @@
 
     updateMediaRow(bundle);
 
-    const hasAnything = isVideoPage || photos.length > 0 || liveVideos.length > 0 || linkedVideos.length > 0;
+    const hasAnything = hasVideoTarget || photos.length > 0 || liveVideos.length > 0 || linkedVideos.length > 0;
     const dateBadge = fmtDateCompact(createdAt);
     const dateSuffix = dateBadge ? ` · ${dateBadge}` : '';
 
@@ -4357,7 +4646,7 @@
         ? post
           ? `[${idLabel}] 此篇動態未包含圖片、Live 或附帶影片`
           : `[${idLabel}] 尚未攔截到 API（可按 F5 重整或點「⚠️ 查API」補查）`
-        : '請點進動態／專欄／影片頁，或點開動態大圖預覽';
+        : '請點進動態／專欄／影片頁，或瀏覽含圖片／影片卡片的動態';
       ui.hint.style.display = 'none';
       return;
     }
@@ -4365,9 +4654,9 @@
     const rec = getRecommendation(bundle);
     const comp = rec.comp;
 
-    if (isVideoPage) {
-      const pInfo = video?.pages?.length > 1 ? `P${pageId.p}/${video.pages.length}` : pageId.p > 1 ? `P${pageId.p}` : '';
-      const qTag = video?.playSummary?.currentDesc || '';
+    if (hasVideoTarget) {
+      const pInfo = isVideoPage && video?.pages?.length > 1 ? `P${pageId.p}/${video.pages.length}` : isVideoPage && pageId.p > 1 ? `P${pageId.p}` : '';
+      const qTag = isVideoPage ? (video?.playSummary?.currentDesc || '') : '';
       ui.badge.textContent = [idLabel || '影片', pInfo, qTag].filter(Boolean).join(' · ');
       ui.badge.style.background = 'rgba(0, 174, 236, 0.24)';
       ui.badge.style.color = '#7dd3fc';
@@ -4564,6 +4853,17 @@
     videoAutoCollapseState.lastTickAt = 0;
   };
 
+  const cancelVideoAutoCollapseForCurrentVideo = () => {
+    const curVidKey = getPureVideoAutoCollapseKey();
+    if (!curVidKey) return;
+    videoAutoCollapseState.key = curVidKey;
+    videoAutoCollapseState.cancelledKey = curVidKey;
+    if (videoAutoCollapseState.collapsedKey === curVidKey) {
+      videoAutoCollapseState.collapsedKey = '';
+    }
+    stopVideoAutoCollapseTimer();
+  };
+
   const isMainVideoPlaying = () => {
     try {
       const mediaEl = document.querySelector(
@@ -4670,6 +4970,20 @@
       const saved = loadSavedPos();
       if (saved) clampAndApplyPos(saved.left, saved.top);
     });
+    window.addEventListener('scroll', () => {
+      if (getPageIdentity().kind === 'other') scheduleUiUpdate(150);
+    }, { passive: true });
+    document.addEventListener('mouseover', (e) => {
+      if (getPageIdentity().kind !== 'other') return;
+      const t = e.target;
+      if (!t || !(t instanceof Element)) return;
+      if (t.closest(`#${PANEL_ROOT_ID}`)) return;
+      const card = t.closest('.bili-dyn-item');
+      if (card && card !== hoveredFeedItem) {
+        hoveredFeedItem = card;
+        scheduleUiUpdate(80);
+      }
+    }, true);
     document.addEventListener('click', () => {
       scheduleUiUpdate(150);
       setTimeout(updateUi, 480);
@@ -4699,9 +5013,13 @@
         onSpaRouteChange();
         updateUi();
       } else if (getPageIdentity().kind === 'other') {
-        const nowLb = detectActiveLightbox();
-        const nowSig = nowLb ? (nowLb.origUrl || '') : '';
-        if (Boolean(nowLb) !== lastLightboxActive || nowSig !== lastLightboxSig) updateUi();
+        const nowActive = detectActiveFeedMedia();
+        const nowSig = nowActive?.kind === 'lightbox'
+          ? `lb:${nowActive.lightbox?.origUrl || ''}`
+          : nowActive?.kind === 'feed_video'
+          ? `fv:${nowActive.feedVideo?.videoKey || ''}:${nowActive.feedVideo?.postId || ''}`
+          : '';
+        if (Boolean(nowActive) !== lastFeedActive || nowSig !== lastFeedSig) updateUi();
       }
     }, 800);
   };
