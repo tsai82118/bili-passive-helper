@@ -3,7 +3,7 @@
 // @name:zh-CN         Bilibili 最高画质下载栏（原图・长图・Live图・干净BV网址・已下载记忆）
 // @name:en            Bilibili Passive Media Helper (Lossless Photos, LivePhoto, Clean BV URL & Local Memory)
 // @namespace          local.bilibili.media
-// @version            1.2.0
+// @version            1.2.1
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/bili-passive-helper
@@ -19,6 +19,12 @@
 // @match              https://www.bilibili.com/list/*
 // @match              https://www.bilibili.com/bangumi/play/*
 // @match              https://www.bilibili.com/festival/*
+// @match              https://www.bilibili.com/*/opus/*
+// @match              https://www.bilibili.com/*/read/*
+// @match              https://www.bilibili.com/*/video/*
+// @match              https://www.bilibili.com/*/list/*
+// @match              https://www.bilibili.com/*/bangumi/play/*
+// @match              https://www.bilibili.com/*/festival/*
 // @match              https://t.bilibili.com/*
 // @match              https://space.bilibili.com/*
 // @match              https://m.bilibili.com/*
@@ -530,6 +536,42 @@
     return defaultExt;
   };
 
+  // 多語系路徑前綴（如 /zh-Hant/video/...、/en/opus/...）單一剝除來源：
+  // 僅當開頭單一 BCP-47 語系段（主語言 2 字母 ISO 639-1，可帶子標籤，並排除保留縮寫）
+  // 後接合法功能段時才剝除，一般功能路徑（/video/...、/v/...）原樣保留。
+  const stripBiliLocalePrefix = (pathname, allowNumericTarget = false) => {
+    const path = String(pathname || '');
+    if (!path.startsWith('/')) return path;
+    const parts = path.split('/');
+    const first = parts[1] || '';
+    const second = (parts[2] || '').toLowerCase();
+    const reservedSegments = ['av', 'cv', 'ep', 'ss', 'h5', 'pc', 'tv', 'js'];
+    if (reservedSegments.includes(first.toLowerCase())) return path;
+    if (!/^[a-z]{2}(?:-(?:[a-z]{2,4}|\d{3})){0,2}$/i.test(first)) return path;
+    const allowedTargets = ['video', 'opus', 'read', 'list', 'bangumi', 'festival', 'dynamic', 'space', 'h5'];
+    const isAllowedTarget = allowedTargets.includes(second) || (allowNumericTarget && /^\d+$/.test(parts[2] || ''));
+    if (!isAllowedTarget) return path;
+    return '/' + parts.slice(2).join('/');
+  };
+
+  // 從作者空間連結抽出純數字 UID（支援協議相對／完整網址與有無語系前綴）
+  const extractSpaceUidFromHref = (rawHref) => {
+    const href = String(rawHref || '').trim();
+    if (!href) return '';
+    try {
+      let parsed;
+      if (/^https?:\/\//i.test(href)) parsed = new URL(href);
+      else if (href.startsWith('//')) parsed = new URL(href, location.origin);
+      else if (href.startsWith('/')) parsed = new URL(href, location.origin);
+      else parsed = new URL(`https://${href}`);
+      if (!/^space\.bilibili\.com$/i.test(parsed.hostname)) return '';
+      const m = stripBiliLocalePrefix(parsed.pathname, true).match(/^\/(\d+)(?:\/|$)/);
+      return m ? m[1] : '';
+    } catch {
+      return '';
+    }
+  };
+
   const isValidBiliLiveUrl = (raw) => {
     const u = normalizeUrl(raw);
     if (!u) return false;
@@ -538,7 +580,7 @@
       const host = parsed.hostname.toLowerCase();
       // 明確排除 B 站直播間網址，避免誤判為 Live Photo
       if (/(?:^|\.)live\.bilibili\.com$/i.test(host)) return false;
-      if (/(?:^|\.)(?:bilibili\.com)$/i.test(host) && /^\/(?:video|opus|read|bangumi|space|h5)/i.test(parsed.pathname)) {
+      if (/(?:^|\.)(?:bilibili\.com)$/i.test(host) && /^\/(?:video|opus|read|bangumi|space|h5)/i.test(stripBiliLocalePrefix(parsed.pathname))) {
         return false;
       }
       if (/\.(?:jpe?g|png|gif|webp|avif|bmp|svg|html?|json)$/i.test(parsed.pathname)) return false;
@@ -586,7 +628,23 @@
     queriedIds: new Set(),
   };
 
-  const initialRouteHref = location.href;
+  // 標準化路由鍵：小寫 host + 去語系前綴並去除尾斜線的路徑 + 有效內容參數（固定順序），
+  // 供 SPA 切頁偵測比對；同影片由 /<locale>/video/... 被 replaceState 改寫回 /video/... 時鍵值不變。
+  const getCanonicalRouteKey = () => {
+    const host = String(location.hostname || '').toLowerCase();
+    const allowNumericTarget = /^(?:t|space)\.bilibili\.com$/i.test(host);
+    let path = stripBiliLocalePrefix(location.pathname, allowNumericTarget);
+    path = path.replace(/\/+$/, '') || '/';
+    const sp = new URLSearchParams(location.search || '');
+    const params = [];
+    for (const key of ['bvid', 'aid', 'oid', 'p']) {
+      const value = sp.get(key);
+      if (value !== null && value !== '') params.push(`${key}=${value}`);
+    }
+    return `${host}${path}${params.length ? `?${params.join('&')}` : ''}`;
+  };
+
+  const initialRouteKey = getCanonicalRouteKey();
   let hasSpaNavigated = false;
 
   let uiUpdateTimer = null;
@@ -1299,7 +1357,7 @@
   };
 
   const onSpaRouteChange = () => {
-    if (location.href !== initialRouteHref) hasSpaNavigated = true;
+    if (getCanonicalRouteKey() !== initialRouteKey) hasSpaNavigated = true;
     try { if (typeof syncVideoAutoCollapseRoute === 'function') syncVideoAutoCollapseRoute(); } catch {}
     scheduleUiUpdate(120);
     if (typeof scheduleAutoWidescreen === 'function') scheduleAutoWidescreen();
@@ -1532,7 +1590,7 @@
   // ====== 目前頁面解析、DOM 兜底與動態燈箱偵測 ======
   const getPageIdentity = () => {
     const host = location.hostname.toLowerCase();
-    const path = location.pathname;
+    const path = stripBiliLocalePrefix(location.pathname, host === 't.bilibili.com');
     const sp = new URLSearchParams(location.search);
     const pNum = Math.max(1, parseInt(sp.get('p') || '1', 10) || 1);
 
@@ -1595,8 +1653,8 @@
         const nameEl = opusRoot.querySelector('.opus-module-author__name, .bili-dyn-title__text');
         if (nameEl) out.author = (nameEl.textContent || '').trim();
         const uidLink = opusRoot.querySelector('.opus-module-author__avatar a[href*="space.bilibili.com/"], .opus-module-author a[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]');
-        const um = (uidLink?.getAttribute('href') || '').match(/space\.bilibili\.com\/(\d+)/);
-        if (um) out.uid = um[1];
+        const uidFromHref = extractSpaceUidFromHref(uidLink?.getAttribute('href') || '');
+        if (uidFromHref) out.uid = uidFromHref;
 
         const pubEl = opusRoot.querySelector('.opus-module-author__pub__text, .bili-dyn-time');
         if (pubEl) out.createdAt = (pubEl.textContent || '').trim();
@@ -1695,8 +1753,8 @@
       const upEl = document.querySelector('.up-name, .staff-name, .up-info--right a[href*="space.bilibili.com/"]');
       if (upEl) {
         out.author = (upEl.textContent || '').trim();
-        const um = (upEl.getAttribute('href') || '').match(/space\.bilibili\.com\/(\d+)/);
-        if (um) out.uid = um[1];
+        const uidFromHref = extractSpaceUidFromHref(upEl.getAttribute('href') || '');
+        if (uidFromHref) out.uid = uidFromHref;
       }
       const pubEl = document.querySelector('.pubdate-ip-text, .pubdate-text');
       out.createdAt = (pubEl?.textContent || document.querySelector('meta[itemprop="uploadDate"]')?.getAttribute('content') || '').trim();
@@ -1766,8 +1824,8 @@
       const el = authorScope.querySelector(sel) || card.querySelector(sel);
       if (!el) continue;
       const href = el.getAttribute('href') || '';
-      const hm = href.match(/space\.bilibili\.com\/(\d+)/);
-      if (hm) { uid = hm[1]; break; }
+      const uidFromHref = extractSpaceUidFromHref(href);
+      if (uidFromHref) { uid = uidFromHref; break; }
       const pid = (el.getAttribute('data-user-profile-id') || '').trim();
       if (/^\d+$/.test(pid)) { uid = pid; break; }
     }
@@ -1995,7 +2053,7 @@
         ? `https://www.bilibili.com/video/${bvid}/`
         : aid
         ? `https://www.bilibili.com/video/av${aid}/`
-        : `${location.origin}${location.pathname}`;
+        : `${location.origin}${stripBiliLocalePrefix(location.pathname)}`;
       const p = pageId.p || 1;
       const current = p > 1 ? `${base}?p=${p}` : base;
       const hasMultiP = (video?.pages?.length || 0) > 1 || p > 1;
@@ -2009,13 +2067,13 @@
         ? `https://www.bilibili.com/bangumi/play/ep${epId}`
         : ssId
         ? `https://www.bilibili.com/bangumi/play/ss${ssId}`
-        : `${location.origin}${location.pathname}`;
+        : `${location.origin}${stripBiliLocalePrefix(location.pathname)}`;
       return { current: url, fullSeries: url, isMultiP: false, p: 1 };
     }
 
     if (pageId.kind === 'read' || post?.kind === 'read') {
       const cv = pageId.cvId || String(post?.id || '').replace(/^cv/i, '');
-      const url = cv ? `https://www.bilibili.com/read/cv${cv}` : `${location.origin}${location.pathname}`;
+      const url = cv ? `https://www.bilibili.com/read/cv${cv}` : `${location.origin}${stripBiliLocalePrefix(location.pathname)}`;
       return { current: url, fullSeries: url, isMultiP: false, p: 1 };
     }
 
@@ -2027,7 +2085,7 @@
       return { current: url, fullSeries: url, isMultiP: false, p: 1 };
     }
 
-    const fallback = `${location.origin}${location.pathname}`;
+    const fallback = `${location.origin}${stripBiliLocalePrefix(location.pathname, /^(?:t|space)\.bilibili\.com$/i.test(location.hostname))}`;
     return { current: fallback, fullSeries: fallback, isMultiP: false, p: 1 };
   };
 
@@ -3644,7 +3702,7 @@
 
     // 若目前頁面本身就在 space.bilibili.com/<uid>（排除動態流卡片已明確聚焦其他作者的情況）
     if (!uid && !bundle?.isFeedVideo && !bundle?.isLightbox && /^space\.bilibili\.com$/i.test(location.hostname)) {
-      const sm = location.pathname.match(/^\/(\d+)(?:\/|$)/);
+      const sm = stripBiliLocalePrefix(location.pathname, true).match(/^\/(\d+)(?:\/|$)/);
       if (sm) uid = sm[1];
     }
 
@@ -3669,8 +3727,8 @@
           continue;
         }
         const href = el.getAttribute('href') || '';
-        const hm = href.match(/space\.bilibili\.com\/(\d+)/i);
-        if (hm) { uid = hm[1]; break; }
+        const uidFromHref = extractSpaceUidFromHref(href);
+        if (uidFromHref) { uid = uidFromHref; break; }
         const pid = (el.getAttribute('data-user-profile-id') || '').trim();
         if (/^\d+$/.test(pid)) { uid = pid; break; }
       }
@@ -4828,7 +4886,7 @@
   // ====== 純影片頁 (/video/...) 播放滿 VIDEO_AUTO_COLLAPSE_MS 後靜默自動收合（背景計時不顯示於前景）======
   const isPureVideoPage = () =>
     /^www\.bilibili\.com$/i.test(location.hostname) &&
-    /^\/video\/(?:BV[0-9A-Za-z]{10}|av\d+)(?:\/|$)/i.test(location.pathname);
+    /^\/video\/(?:BV[0-9A-Za-z]{10}|av\d+)(?:\/|$)/i.test(stripBiliLocalePrefix(location.pathname));
 
   const getPureVideoAutoCollapseKey = () => {
     if (!isPureVideoPage()) return '';

@@ -29,6 +29,8 @@
 
 支援 B 站圖文／專欄／影片／番劇／動態流與空間頁（`www.bilibili.com/opus/*`、`/read/*`、`/video/*`、`/list/*`、`/bangumi/play/*`、`/festival/*`、`t.bilibili.com/*`、`space.bilibili.com/*`、`m.bilibili.com/*`）：
 
+國際／多語系路徑亦完整支援：`www.bilibili.com/<locale>/...`（BCP-47 語系前綴，如 `/zh-Hant/video/...`、`/en/opus/...`）、`space.bilibili.com/<locale>/<uid>`、`t.bilibili.com/<locale>/...` 與 `m.bilibili.com/<locale>/...` 皆可正確偵測；**「複製乾淨網址」**與 **「作者空間」** 按鈕會自動去除語系前綴，輸出不含前綴的標準網址（供 `yt-dlp` 使用）。
+
 - **預設零額外 API 請求（純被動 SSR／API／SPA 引擎）**：
   - 掃描內嵌 `<script>` SSR 資料（`__INITIAL_STATE__` 與 `__playinfo__`），並被動旁聽頁面既有的 `fetch`／`XMLHttpRequest` 回應（明確排除留言區 `/x/v2/reply`、縮圖列表 `opus/feed/space` 與統計上報介面）。
   - 整合 `history.pushState`／`replaceState`／`popstate` SPA 切頁比對防止舊資料殘留，並具備 Firefox Xray Vision（`wrappedJSObject`）解包、開頁 0ms 即時重繪，以及 Opus／動態／專欄／影片／番劇 DOM 兜底擷取。
@@ -40,7 +42,7 @@
   - 內建 `isSignedMediaUrl` 簽名 CDN 保護（重試不附 `download_timestamp` 以免破壞簽名），並依 `Content-Type` 與檔案魔術位元組自動辨識 `.mov`／`.mp4`／`.webm` 副檔名。
 - **轉發原博、附帶影片與乾淨網址產生器**：
   - 轉發動態（`orig`）自動優先採用原博作者、原博發文日期與原博 ID 歸屬，並自動提取動態內文及卡片附帶的投稿影片。
-  - 一鍵複製去除追蹤參數的乾淨 BV/EP 網址（支援影片多 P `?p=` 與 **`📑 全集網址`** 切換）以及 **`👤 作者空間`** 乾淨網址（`https://space.bilibili.com/<UID>`）。
+  - 一鍵複製去除追蹤參數的乾淨 BV/EP 網址（支援影片多 P `?p=` 與 **`📑 全集網址`** 切換）以及 **`👤 作者空間`** 乾淨網址（`https://space.bilibili.com/<UID>`）；多語系路徑（`/zh-Hant/video/...`、`/zh-Hant/<uid>` 等）亦會自動去除語系前綴輸出標準網址。
 - **同源背景原圖檢視器（`#bili_media_viewer=`）**：
   - **`🖼️ 背景開原圖`** 以目前頁面同源網址搭配 `#bili_media_viewer=` 開啟背景檢視分頁（取代傳遞 `blob:` 給 `GM_openInTab`，避開 Firefox 限制；僅允許 `https://` 網址）。
   - 檢視分頁於 `document-start` 立即停止原生 SPA 載入並附帶 `Referer`／`Origin` 驗證檔頭後渲染，支援 **視窗適應 / 1:1 原像素切換**、**`Ctrl+S` 原檔名另存**、**`H` 隱藏工具列**、**破快取重載**與同源 Referer 直開候補。

@@ -29,6 +29,8 @@ Recommended with **[Tampermonkey](https://www.tampermonkey.net/)** or the open-s
 
 Supports Bilibili Opus, Dynamic, Read, Video, List, Bangumi, Festival, and Space pages (`www.bilibili.com/opus/*`, `/read/*`, `/video/*`, `/list/*`, `/bangumi/play/*`, `/festival/*`, `t.bilibili.com/*`, `space.bilibili.com/*`, `m.bilibili.com/*`):
 
+International / localized paths are also fully supported: `www.bilibili.com/<locale>/...` (BCP-47 locale prefixes such as `/zh-Hant/video/...` and `/en/opus/...`), `space.bilibili.com/<locale>/<uid>`, `t.bilibili.com/<locale>/...`, and `m.bilibili.com/<locale>/...` are all detected correctly; the **Clean URL** and **Author Space** buttons automatically strip the locale prefix and output the standard prefix-free URLs (ready for `yt-dlp`).
+
 - **Zero Extra API Requests by Default (Passive SSR / API / SPA Engine)**:
   - Scans inline `<script>` SSR payloads (`__INITIAL_STATE__` and `__playinfo__`) and passively listens to Bilibili's own `fetch` / `XMLHttpRequest` responses (explicitly excluding comment `/x/v2/reply`, thumbnail feed `opus/feed/space`, and telemetry endpoints).
   - Handles `history.pushState` / `replaceState` / `popstate` SPA route transitions to prevent stale SSR bleed, includes Firefox Xray Vision (`wrappedJSObject`) unwrapping and 0ms SSR UI refresh, plus DOM fallback extraction across Opus, Dynamic, Read, Video, and Bangumi views.
@@ -40,7 +42,7 @@ Supports Bilibili Opus, Dynamic, Read, Video, List, Bangumi, Festival, and Space
   - Protects signed CDN URLs (`isSignedMediaUrl`) from cache-busting parameters on retry and detects `.mov` / `.mp4` / `.webm` extensions from `Content-Type` and file magic bytes.
 - **Repost Attribution, Embedded Videos & Clean URL Helpers**:
   - Attributes reposted media (`orig`) to the original author, post date, and post ID, and extracts embedded video cards (`MAJOR_TYPE_ARCHIVE`, `UGC`, `PGC`, `LINK_CARD_TYPE_UGC`, rich text nodes).
-  - Copies tracking-free BV/EP URLs (with `?p=` and **`📑 全集網址`** full-series toggling) and clean **`👤 作者空間`** URLs (`https://space.bilibili.com/<UID>`).
+  - Copies tracking-free BV/EP URLs (with `?p=` and **`📑 全集網址`** full-series toggling) and clean **`👤 作者空間`** URLs (`https://space.bilibili.com/<UID>`); localized-path links (e.g. `/zh-Hant/video/...`, `/zh-Hant/<uid>`) are automatically de-prefixed to the standard URLs.
 - **Same-Origin Background Image Viewer (`#bili_media_viewer=`)**:
   - **`🖼️ 背景開原圖`** opens same-origin `#bili_media_viewer=` bridge tabs instead of passing `blob:` URLs to `GM_openInTab` (avoiding Firefox rejections; strictly restricted to `https://` URLs).
   - Halts Bilibili's SPA at `document-start`, fetches original media with `Referer` / `Origin` headers, validates magic bytes, and supports **fit ↔ 1:1 zoom toggle**, **`Ctrl+S` filename-preserved saving**, **`H` toolbar hide/restore**, **cache-busted reload**, and same-origin `Referer` fallback links.

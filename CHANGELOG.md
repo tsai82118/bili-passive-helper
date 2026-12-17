@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1] - 2026-12-17
+### Added
+- **Bilibili 國際／多語系路徑前綴支援**：擴充 `@match` 規則並新增 `stripBiliLocalePrefix()` 與 `extractSpaceUidFromHref()`，完整支援 `www.bilibili.com/<locale>/...`（如 `/zh-Hant/video/...`、`/zh-Hans/`、`/en/`、`/ja/` 等 BCP-47 語系前綴）、`space.bilibili.com/<locale>/<uid>`、`t.bilibili.com/<locale>/...` 與 `m.bilibili.com/<locale>/...`，涵蓋頁面解析、純影片頁 8 秒自動收合、自動寬屏、同源背景檢視器與作者空間 UID 擷取，並於複製乾淨網址／作者空間網址時自動去除語系前綴輸出標準網址。
+
+### Fixed
+- **同影片語系重導／去追蹤參數 `replaceState` 保護**：將 SPA 切頁偵測改為比對標準化路由鍵 `getCanonicalRouteKey()`，避免由 `/zh-Hant/video/BV.../` 載入後被 B 站前端立即 `replaceState` 改寫回 `/video/BV.../` 時誤觸 `hasSpaNavigated` 而漏讀初始 `__playinfo__` 與 SSR 內嵌資料。
+
 ## [1.2.0] - 2026-12-15
 ### Added
 - **動態瀑布流影片／番劇自動彈出**：在動態首頁（`t.bilibili.com`）與空間動態瀑布流瀏覽時，新增 `cache.videoKeyToPostId` 被動反查索引與 `detectActiveFeedMedia()` 分層偵測（全螢幕燈箱／行內看圖器優先，其次聚焦或滑鼠懸停的 `.bili-dyn-item` 影片卡片 `a.bili-dyn-card-video`、番劇卡片 `.bili-dyn-card-pgc`、行內 `/video/` 與 `/bangumi/play/` 連結及圖集預覽），自動彈出懸浮列以一鍵複製乾淨 BV／EP 與作者空間網址、另存無損封面及共用影片已下載標記，離開媒體卡片後自動收合並尊重手動收合狀態。
