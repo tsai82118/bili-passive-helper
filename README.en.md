@@ -51,15 +51,19 @@ International / localized paths are also fully supported: `www.bilibili.com/<loc
   - Reports exact failed item labels (e.g., `p1`, `p2 Live`) with **`🔄 僅重試失敗項目`** and **`🖼️ 僅在新背景頁面開啟失敗項目`** recovery buttons.
 - **Opt-In State-Aware Auto-Widescreen (Off by Default; Clean-Room Vanilla JS)**:
   - Disabled by default and toggled directly via the **`🖥️ 自動寬屏:關` / `開`** button on video/bangumi pages (placed after **`💾 另存封面原圖`**) or from the userscript manager menu; waits `450ms` after player controls mount so native `bpx_player_profile` settles, checks whether the player is already in widescreen / web-fullscreen / fullscreen before clicking to prevent double-toggle shrinkage, defers when `document.hidden`, and respects manual user clicks.
-- **Lightbox Auto-Popup, Pure Video Auto-Collapse, Downloaded Badges & Local Memory**:
+- **Lightbox Auto-Popup, Pure Video Auto-Collapse, Panel Settings Drawer, Downloaded Badges & Local Memory**:
   - On dynamic waterfall feeds (`t.bilibili.com` / `space.bilibili.com`), automatically pops up when encountering album previews, fullscreen lightboxes, inline image viewers (`.bili-album__watch`), or **video/bangumi cards and video links** (focused in viewport or hovered), enabling one-click clean BV/EP & author space URL copying, lossless cover saving, and downloaded markers, then auto-collapsing when leaving media cards.
-  - On pure video pages (`https://www.bilibili.com/video/...`), if no button on the helper panel has been clicked, silently auto-collapses into the `Bili ⬇` pill after **8 seconds** of actual playback (tuned for short ~30–35s clips as well as longer videos; no foreground countdown shown; pauses timing when paused, and clicking any button on the panel—or manually re-expanding—cancels auto-collapse for that video). Customize `VIDEO_AUTO_COLLAPSE_MS` at the top of the script or set it to `0` to disable.
+  - On pure video pages (`https://www.bilibili.com/video/...`), if no button on the helper panel has been clicked, silently auto-collapses into the `Bili ⬇` pill after the configured playback duration (default **8 seconds**; tuned for short ~30–35s clips as well as longer videos; no foreground countdown shown; pauses timing when paused, and clicking any button, opening the settings drawer, or manually re-expanding cancels auto-collapse for that video). Adjust directly from the **`⚙️`** settings drawer (`0`–`600` seconds, or `0` to disable); your preference is persisted via `GM_setValue` across script updates.
+  - **Embedded `⚙️` Panel Settings Drawer**: Click **`⚙️`** on the panel title bar (or use the manager menu command) to customize all **13 action buttons**—show/hide checkboxes, within-row reordering (`↑`/`↓`), and cross-row moves (`↓二排`/`↑一排`) with live preview. Empty rows and the row divider hide automatically, cross-tab layout changes sync on focus, and dedicated **"Reset Buttons Only"** / **"Reset All Defaults"** safeguards prevent lockouts.
   - Tracks downloaded items locally (up to `3000` records) with JSON export/merge import, optional right-click/drag unlock, and a 100% `document.createElement` + `textContent` Trusted Types-safe draggable UI.
 - **Optional Manual API Lookup (`⚠️ 查API` / `⚠️ 查原博`)**: Strictly manual; protected by per-item deduplication, a 5-second cooldown, and an automatic circuit breaker on HTTP `401/403/412/429`, `passport.bilibili.com` / challenge redirects, or `-352` / `-412` / `-401` / `-101` / `v_voucher` risk signals.
 
 ---
 
 ## Button & Menu Reference
+
+> [!TIP]
+> The table below shows the default two-row order. Click **`⚙️`** on the right side of the panel title bar (or open **Panel Settings** from the userscript manager menu) anytime to toggle visibility, reorder within a row, or move any of the 13 action buttons across rows.
 
 | Button | Description |
 | :--- | :--- |
@@ -81,10 +85,12 @@ International / localized paths are also fully supported: `www.bilibili.com/<loc
 > **Video Page Behavior Notes:**
 > 1. **Auto-Widescreen (Off by Default)**: Toggle via **`🖥️ 自動寬屏:關` / `開`** on video/bangumi pages or the userscript manager menu; checks player mode first to prevent double-toggle shrinkage.
 > 2. **Right-Click Unlock vs. Bilibili Player Context Menu (On by Default)**: When enabled, capture-phase propagation on `<video>` elements is stopped so the browser's native context menu appears instead of **Bilibili's built-in video player context menu** (copy timestamp URL, playback stats, mirror, loop, etc.). Click **`🔓 右鍵解鎖:開`** to switch it to **`🔒 右鍵解鎖:關`** (or disable it in the manager menu) anytime to restore Bilibili's player right-click menu.
-> 3. **Pure Video 8s Auto-Collapse (Silent Background Timer)**: On `https://www.bilibili.com/video/...`, if no button on the helper panel has been clicked, the panel silently collapses to `Bili ⬇` after `8` seconds of accumulated playback (paused time is excluded, and clicking any panel button or manually re-expanding cancels auto-collapse for that video). Adjust `VIDEO_AUTO_COLLAPSE_MS` at the top of `bili-passive-helper.user.js` (or set `0` to disable).
+> 3. **Pure Video Auto-Collapse (Default 8s, Silent Background Timer)**: On `https://www.bilibili.com/video/...`, if no button on the helper panel has been clicked and the settings drawer is closed, the panel silently collapses to `Bili ⬇` after the configured playback duration (`8` seconds by default; paused time is excluded, and clicking any panel button or manually re-expanding cancels auto-collapse for that video). Click **`⚙️`** in the panel title bar to pick `停用(0s)` / `3s` / `5s` / `8s(預設)` / `15s` / `30s` or enter any custom timeout from `0` to `600` seconds—saved persistently via `GM_setValue` without editing code.
 
 ### Userscript Manager Menu Commands (`GM_registerMenuCommand`)
 
+- **`⚙️ 面板設定（自訂按鈕顯示/位置・自動收合秒數）`**: Expands the panel and opens the embedded settings drawer (fail-safe recovery even if all action buttons are hidden).
+- **`↺ 重置面板設定（還原按鈕預設佈局＋自動收合 8 秒）`**: Confirms and resets both custom button layout and the 8-second auto-collapse default.
 - **`🖥️ 切換「影片頁自動寬屏模式」(預設關閉)`**: Toggles the opt-in state-aware auto-widescreen feature.
 - **`⚙️ 切換「複製影片網址時自動標記已下載」`**: Toggles auto-marking video items as downloaded upon copying their clean URL (off by default).
 - **`🔓 切換解除圖片／影片右鍵限制`**: Enables or disables right-click/drag restriction bypass on media (on by default).
@@ -106,14 +112,15 @@ Video cover  : Bilibili_author_20261214_BVxxxxxxxxxx_cover.jpg
 
 - Filenames are sanitized and capped at `160` characters (`MAX_FILENAME_LEN`).
 
-Editable constants at the top of `bili-passive-helper.user.js` (including the pure-video auto-collapse timeout `VIDEO_AUTO_COLLAPSE_MS`):
+Pure-video auto-collapse timing and custom button layouts are now configured and saved persistently via the **`⚙️`** panel settings drawer; default constants at the top of `bili-passive-helper.user.js` include:
 
 ```javascript
-const MEDIA_SAVE_AS_DIALOG = false;      // false = save directly to Downloads; true = prompt per file
-const PHOTO_RECOMMEND_THRESHOLD = 5;     // Photo count threshold to highlight batch save
-const MAX_FILENAME_LEN = 160;            // Max filename length
-const MAX_DOWNLOADED_RECORDS = 3000;     // Max local downloaded-post markers (oldest evicted)
-const VIDEO_AUTO_COLLAPSE_MS = 8000;     // Pure video (/video/...) auto-collapse playback timeout in ms (default 8000 = 8s; 0 = disabled)
+const MEDIA_SAVE_AS_DIALOG = false;          // false = save directly to Downloads; true = prompt per file
+const PHOTO_RECOMMEND_THRESHOLD = 5;         // Photo count threshold to highlight batch save
+const MAX_FILENAME_LEN = 160;                // Max filename length
+const MAX_DOWNLOADED_RECORDS = 3000;         // Max local downloaded-post markers (oldest evicted)
+const DEFAULT_VIDEO_AUTO_COLLAPSE_MS = 8000; // Default pure-video (/video/...) auto-collapse timeout in ms (configurable in ⚙️)
+const MAX_VIDEO_AUTO_COLLAPSE_SEC = 600;     // Max custom auto-collapse duration in seconds (10 minutes)
 ```
 
 ---
@@ -122,7 +129,7 @@ const VIDEO_AUTO_COLLAPSE_MS = 8000;     // Pure video (/video/...) auto-collaps
 
 This script has **no developer backend, no analytics, and no telemetry**. All saved history, toggles, and panel coordinates remain strictly inside your local userscript manager storage:
 
-- `GM_getValue` / `GM_setValue`: Stores local downloaded records (`bili_downloaded_v1`), floating panel position (`bili_panel_pos_v1`), right-click unlock preference (`bili_unlock_rightclick_v1`), auto-mark video copy toggle (`bili_auto_mark_video_copy_v1`), and opt-in auto-widescreen toggle (`bili_auto_widescreen_v1`).
+- `GM_getValue` / `GM_setValue`: Stores local downloaded records (`bili_downloaded_v1`), floating panel position (`bili_panel_pos_v1`), custom button layout (`bili_btn_layout_v1`), pure-video auto-collapse timeout (`bili_video_auto_collapse_ms_v1`), right-click unlock preference (`bili_unlock_rightclick_v1`), auto-mark video copy toggle (`bili_auto_mark_video_copy_v1`), and opt-in auto-widescreen toggle (`bili_auto_widescreen_v1`).
 - `GM_setClipboard`: Copies clean URLs, author space links, diagnostic reports, and JSON backups.
 - `GM_registerMenuCommand`: Registers quick toggles and backup actions in the userscript manager menu.
 - `GM_openInTab`: Opens same-origin `#bili_media_viewer=` background viewer tabs for original photos, covers, and failed items.

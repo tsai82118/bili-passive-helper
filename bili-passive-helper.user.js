@@ -3,16 +3,16 @@
 // @name:zh-CN         Bilibili 最高画质下载栏（原图・长图・Live图・干净BV网址・已下载记忆）
 // @name:en            Bilibili Passive Media Helper (Lossless Photos, LivePhoto, Clean BV URL & Local Memory)
 // @namespace          local.bilibili.media
-// @version            1.2.3
+// @version            1.3.0
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/bili-passive-helper
 // @supportURL         https://github.com/tsai82118/bili-passive-helper/issues
 // @downloadURL        https://raw.githubusercontent.com/tsai82118/bili-passive-helper/main/bili-passive-helper.user.js
 // @updateURL          https://raw.githubusercontent.com/tsai82118/bili-passive-helper/main/bili-passive-helper.user.js
-// @description        純被動偵測 B 站動態／專欄無損原圖（自動剝除 @ 壓縮後綴與多節點備援）、長圖、GIF、Live Photo 實況短片、轉發原博與燈箱自動彈出；影片／番劇頁一鍵複製乾淨 BV/EP 與作者空間乾淨網址、另存無損封面並支援選配狀態感知自動寬屏；檔名含發文日期、已下載標記、拖放記憶位置與右鍵解鎖
-// @description:zh-CN  纯被动检测 B 站动态／专栏无损原图（自动剥除 @ 压缩后缀与多节点备援）、长图、GIF、Live Photo 实况短片、转发原博与灯箱自动弹出；视频／番剧页一键复制干净 BV/EP 与作者空间干净网址、另存无损封面并支持选配状态感知自动宽屏；文件名含发文日期、已下载标记、拖放记忆位置与右键解锁
-// @description:en     Passive-first Bilibili helper for lossless original/long photos, Live Photos, lightbox auto-popup, reposts, clean BV/EP & author space URLs for yt-dlp, lossless video covers & opt-in state-aware auto-widescreen — date-stamped filenames, downloaded badges, draggable UI, and right-click unlock.
+// @description        純被動偵測 B 站動態／專欄無損原圖（自動剝除 @ 壓縮後綴與多節點備援）、長圖、GIF、Live Photo 實況短片、轉發原博與燈箱自動彈出；影片／番劇頁一鍵複製乾淨 BV/EP 與作者空間乾淨網址、另存無損封面並支援選配狀態感知自動寬屏；檔名含發文日期、已下載標記、拖放記憶位置、面板設定抽屜與右鍵解鎖
+// @description:zh-CN  纯被动检测 B 站动态／专栏无损原图（自动剥除 @ 压缩后缀与多节点备援）、长图、GIF、Live Photo 实况短片、转发原博与灯箱自动弹出；视频／番剧页一键复制干净 BV/EP 与作者空间干净网址、另存无损封面并支持选配状态感知自动宽屏；文件名含发文日期、已下载标记、拖放记忆位置、面板设置抽屉与右键解锁
+// @description:en     Passive-first Bilibili helper for lossless original/long photos, Live Photos, lightbox auto-popup, reposts, clean BV/EP & author space URLs for yt-dlp, lossless video covers & opt-in state-aware auto-widescreen — date-stamped filenames, downloaded badges, draggable UI, settings drawer customization, and right-click unlock.
 // @match              https://www.bilibili.com/opus/*
 // @match              https://www.bilibili.com/read/*
 // @match              https://www.bilibili.com/video/*
@@ -76,13 +76,16 @@
   const PHOTO_RECOMMEND_THRESHOLD = 5; // 達 5 張以上亮綠燈推薦批次另存
   const MAX_FILENAME_LEN = 160;        // 檔名安全上限
   const MAX_DOWNLOADED_RECORDS = 3000; // 已下載標記上限（自動淘汰最舊）
-  const VIDEO_AUTO_COLLAPSE_MS = 8000; // 純影片頁 (/video/...) 播放滿幾毫秒後自動收合懸浮列（預設 8000 = 8 秒；設為 0 可停用）
+  const DEFAULT_VIDEO_AUTO_COLLAPSE_MS = 8000; // 純影片頁 (/video/...) 預設播放滿幾毫秒後自動收合（8000 = 8 秒；設為 0 停用，可在 ⚙️ 面板設定自訂）
+  const MAX_VIDEO_AUTO_COLLAPSE_SEC = 600;     // 自動收合自訂秒數上限（10 分鐘）
 
   const DOWNLOADED_STORE_KEY = 'bili_downloaded_v1';
   const POS_STORE_KEY = 'bili_panel_pos_v1';
   const UNLOCK_RC_KEY = 'bili_unlock_rightclick_v1';
   const AUTO_MARK_VIDEO_KEY = 'bili_auto_mark_video_copy_v1';
   const AUTO_WIDESCREEN_KEY = 'bili_auto_widescreen_v1';
+  const BTN_LAYOUT_STORE_KEY = 'bili_btn_layout_v1';
+  const VIDEO_AUTO_COLLAPSE_KEY = 'bili_video_auto_collapse_ms_v1';
   const PANEL_ROOT_ID = 'bili-passive-helper-root';
 
   const BILI_MEDIA_HEADERS = {
@@ -241,6 +244,28 @@
     try { GM_setValue(AUTO_MARK_VIDEO_KEY, Boolean(enabled)); } catch {}
   };
 
+  /**
+   * 正規化純影片頁自動收合毫秒數（未設定／非法值回預設 8000ms，<=0 回 0 停用，>0 夾限 1–600s）。
+   */
+  const sanitizeVideoAutoCollapseMs = (raw) => {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return DEFAULT_VIDEO_AUTO_COLLAPSE_MS;
+    if (typeof raw === 'string' && !raw.trim()) return DEFAULT_VIDEO_AUTO_COLLAPSE_MS;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_VIDEO_AUTO_COLLAPSE_MS;
+    if (n <= 0) return 0;
+    const sec = Math.max(1, Math.min(MAX_VIDEO_AUTO_COLLAPSE_SEC, Math.round(n / 1000)));
+    return sec * 1000;
+  };
+  const getVideoAutoCollapseMs = () => {
+    try { return sanitizeVideoAutoCollapseMs(GM_getValue(VIDEO_AUTO_COLLAPSE_KEY, DEFAULT_VIDEO_AUTO_COLLAPSE_MS)); }
+    catch { return DEFAULT_VIDEO_AUTO_COLLAPSE_MS; }
+  };
+  const setVideoAutoCollapseMs = (ms) => {
+    const cleanMs = sanitizeVideoAutoCollapseMs(ms);
+    try { GM_setValue(VIDEO_AUTO_COLLAPSE_KEY, cleanMs); } catch {}
+    return cleanMs;
+  };
+
   // ====== 右鍵與拖曳保護解鎖 ======
   const installRightClickUnlock = () => {
     const onUnlock = (e) => {
@@ -395,6 +420,98 @@
   const clearSavedPos = () => {
     try { GM_setValue(POS_STORE_KEY, ''); } catch {}
   };
+
+  // ====== 動作按鈕註冊表與可自癒跨排佈局儲存 ======
+  const BUTTON_DEFS = [
+    { id: 'url',        defaultRow: 0, label: '🔗 複製乾淨網址 / 網址',  contextTag: '全頁面',         uiKey: 'urlBtn' },
+    { id: 'fullSeries', defaultRow: 0, label: '📑 全集網址',             contextTag: '僅多P影片',      uiKey: 'fullSeriesBtn' },
+    { id: 'authorUrl',  defaultRow: 0, label: '👤 作者空間',             contextTag: '全頁面',         uiKey: 'authorUrlBtn' },
+    { id: 'linkedVid',  defaultRow: 0, label: '🎬 複製附帶影片',         contextTag: '僅動態附片',     uiKey: 'linkedVidBtn' },
+    { id: 'markDl',     defaultRow: 0, label: '✓ 標記已下載',           contextTag: '全頁面',         uiKey: 'markDlBtn' },
+    { id: 'dump',       defaultRow: 0, label: '📋 格式',                 contextTag: '全頁面',         uiKey: 'dumpBtn' },
+    { id: 'api',        defaultRow: 0, label: '⚠️ 查API / 已就緒',       contextTag: '全頁面',         uiKey: 'apiBtn' },
+    { id: 'openPhotos', defaultRow: 1, label: '🖼️ 背景開原圖 / 封面',   contextTag: '僅圖文／封面',   uiKey: 'openPhotosBtn' },
+    { id: 'savePhotos', defaultRow: 1, label: '💾 另存照片 / 封面原圖',  contextTag: '僅圖文／封面',   uiKey: 'savePhotosBtn' },
+    { id: 'saveLive',   defaultRow: 1, label: '🎞️ 另存 Live',            contextTag: '僅含Live圖',     uiKey: 'saveLiveBtn' },
+    { id: 'saveAll',    defaultRow: 1, label: '📦 全部另存',             contextTag: '僅圖+Live',      uiKey: 'saveAllBtn' },
+    { id: 'wide',       defaultRow: 1, label: '🖥️ 自動寬屏',             contextTag: '僅影片／番劇頁', uiKey: 'wideBtn' },
+    { id: 'rc',         defaultRow: 1, label: '🔓 右鍵解鎖',             contextTag: '媒體／影片頁',   uiKey: 'rcBtn' },
+  ];
+  const BUTTON_DEF_MAP = new Map(BUTTON_DEFS.map((d) => [d.id, d]));
+
+  const getDefaultButtonLayout = () => ({
+    v: 1,
+    rows: [
+      BUTTON_DEFS.filter((d) => d.defaultRow === 0).map((d) => d.id),
+      BUTTON_DEFS.filter((d) => d.defaultRow === 1).map((d) => d.id),
+    ],
+    hidden: [],
+  });
+
+  /**
+   * 驗證並自癒按鈕跨排佈局：移除無效 ID、消除跨排重複、補回遺失按鈕至預設排，並保留合法空白排。
+   */
+  const normalizeButtonLayout = (raw) => {
+    let obj = raw;
+    if (typeof raw === 'string') {
+      try { obj = raw ? JSON.parse(raw) : null; } catch { obj = null; }
+    }
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.rows)) {
+      return getDefaultButtonLayout();
+    }
+    const rawRows = [
+      Array.isArray(obj.rows[0]) ? obj.rows[0] : [],
+      Array.isArray(obj.rows[1]) ? obj.rows[1] : [],
+    ];
+    const seen = new Set();
+    const rows = [[], []];
+    for (let r = 0; r < 2; r++) {
+      for (const id of rawRows[r]) {
+        if (typeof id === 'string' && BUTTON_DEF_MAP.has(id) && !seen.has(id)) {
+          seen.add(id);
+          rows[r].push(id);
+        }
+      }
+    }
+    for (const def of BUTTON_DEFS) {
+      if (!seen.has(def.id)) {
+        seen.add(def.id);
+        rows[def.defaultRow].push(def.id);
+      }
+    }
+    const hidden = [];
+    const hiddenSeen = new Set();
+    if (Array.isArray(obj.hidden)) {
+      for (const id of obj.hidden) {
+        if (typeof id === 'string' && BUTTON_DEF_MAP.has(id) && !hiddenSeen.has(id)) {
+          hiddenSeen.add(id);
+          hidden.push(id);
+        }
+      }
+    }
+    return { v: 1, rows, hidden };
+  };
+
+  let currentButtonLayout = null;
+  const loadButtonLayout = () => {
+    try { return normalizeButtonLayout(GM_getValue(BTN_LAYOUT_STORE_KEY, '')); }
+    catch { return getDefaultButtonLayout(); }
+  };
+  const getActiveButtonLayout = () => {
+    if (!currentButtonLayout) currentButtonLayout = loadButtonLayout();
+    return currentButtonLayout;
+  };
+  const reloadButtonLayoutFromStore = () => {
+    currentButtonLayout = loadButtonLayout();
+    return currentButtonLayout;
+  };
+  const saveButtonLayout = (layout) => {
+    const normalized = normalizeButtonLayout(layout);
+    currentButtonLayout = normalized;
+    try { GM_setValue(BTN_LAYOUT_STORE_KEY, JSON.stringify(normalized)); } catch {}
+    return normalized;
+  };
+  const resetButtonLayout = () => saveButtonLayout(getDefaultButtonLayout());
 
   let downloadBusy = false;
   let lastCopiedVideoKey = '';
@@ -4131,11 +4248,12 @@
 
   // ====== 頁面懸浮控制列（B 站粉 #fb7299 / 藍 #00aeec・可拖放記憶・100% Trusted Types 安全）======
   const ui = {
-    root: null, panel: null, miniBtn: null,
+    root: null, panel: null, miniBtn: null, settingsBtn: null,
     privBadge: null, dlBadge: null, badge: null,
     info: null, hint: null, hintText: null,
-    urlBtn: null, fullSeriesBtn: null, authorUrlBtn: null, linkedVidBtn: null, markDlBtn: null, apiBtn: null,
+    btnRow: null, urlBtn: null, fullSeriesBtn: null, authorUrlBtn: null, linkedVidBtn: null, markDlBtn: null, dumpBtn: null, apiBtn: null,
     mediaRow: null, openPhotosBtn: null, savePhotosBtn: null, saveLiveBtn: null, saveAllBtn: null, wideBtn: null, rcBtn: null,
+    settingsDrawer: null, settingsOpen: false, layoutSig: '',
     toast: null, toastMsg: null, toastMeta: null, toastBarWrap: null, toastBarFill: null,
     toastActions: null, toastTimer: null, stickyToastOwnerKey: '',
     userCollapsed: false, miniWasDragged: false,
@@ -4349,10 +4467,23 @@
     if (savedPos) clampAndApplyPos(savedPos.left, savedPos.top);
   };
 
+  const syncSettingsBtnStyle = () => {
+    if (!ui.settingsBtn) return;
+    const open = Boolean(ui.settingsOpen);
+    ui.settingsBtn.style.background = open ? 'rgba(251, 114, 153, 0.24)' : 'transparent';
+    ui.settingsBtn.style.color = open ? '#ffb3c9' : '#ccc';
+    ui.settingsBtn.style.border = open ? '1px solid rgba(251, 114, 153, 0.55)' : '1px solid transparent';
+  };
+
   const setCollapsed = (collapsed, manual = false) => {
     if (manual) {
       ui.userCollapsed = collapsed;
       if (!collapsed) cancelVideoAutoCollapseForCurrentVideo();
+    }
+    if (collapsed && ui.settingsOpen) {
+      ui.settingsOpen = false;
+      if (ui.settingsDrawer) ui.settingsDrawer.style.display = 'none';
+      syncSettingsBtnStyle();
     }
     if (!ui.panel || !ui.miniBtn) return;
     ui.panel.style.display = collapsed ? 'none' : 'flex';
@@ -4432,9 +4563,16 @@
     }, '掃描中');
     titleWrap.append(dragGrip, title, privBadge, dlBadge, badge);
 
+    const headerActions = makeEl('div', { display: 'flex', alignItems: 'center', gap: '2px', flexShrink: '0' });
+    const settingsBtn = makeBtn('⚙️', 'transparent', () => toggleSettingsDrawer());
+    Object.assign(settingsBtn.style, {
+      padding: '1px 5px', border: '1px solid transparent', borderRadius: '5px', color: '#ccc',
+    });
+    settingsBtn.title = '面板設定（自訂按鈕顯示／位置・純影片頁自動收合秒數）';
     const hideBtn = makeBtn('—', 'transparent', () => setCollapsed(true, true));
     Object.assign(hideBtn.style, { padding: '1px 6px', border: 'none', color: '#aaa' });
-    header.append(titleWrap, hideBtn);
+    headerActions.append(settingsBtn, hideBtn);
+    header.append(titleWrap, headerActions);
 
     const info = makeEl('div', {
       fontSize: '11px', color: '#c9c9d1', lineHeight: '1.35', wordBreak: 'break-all',
@@ -4487,6 +4625,15 @@
     rcBtn.title = '目前開啟｜解除圖片／影片右鍵限制（注意：會覆蓋 B 站播放器窗格自身右鍵選單；點此可關閉恢復原生右鍵）';
     mediaRow.append(openPhotosBtn, savePhotosBtn, saveLiveBtn, saveAllBtn, wideBtn, rcBtn);
 
+    const settingsDrawer = makeEl('div', {
+      display: 'none', flexDirection: 'column', gap: '8px',
+      maxHeight: '280px', overflowY: 'auto',
+      padding: '8px', borderRadius: '8px',
+      background: 'rgba(12, 12, 18, 0.92)',
+      border: '1px solid rgba(251, 114, 153, 0.3)',
+      fontSize: '11px',
+    });
+
     const toast = makeEl('div', {
       display: 'none', flexDirection: 'column', gap: '5px',
       fontSize: '11px', lineHeight: '1.35',
@@ -4508,21 +4655,336 @@
     const toastActions = makeEl('div', { display: 'none', gap: '5px', flexWrap: 'wrap', alignItems: 'center' });
     toast.append(toastMsg, toastMeta, toastBarWrap, toastActions);
 
-    panel.append(header, info, hint, btnRow, mediaRow, toast);
+    panel.append(header, info, hint, btnRow, mediaRow, settingsDrawer, toast);
     root.append(miniBtn, panel);
     document.body.appendChild(root);
 
     Object.assign(ui, {
-      root, panel, miniBtn, privBadge, dlBadge, badge, info, hint, hintText,
-      urlBtn, fullSeriesBtn, authorUrlBtn, linkedVidBtn, markDlBtn, apiBtn,
+      root, panel, miniBtn, settingsBtn, privBadge, dlBadge, badge, info, hint, hintText,
+      btnRow, urlBtn, fullSeriesBtn, authorUrlBtn, linkedVidBtn, markDlBtn, dumpBtn, apiBtn,
       mediaRow, openPhotosBtn, savePhotosBtn, saveLiveBtn, saveAllBtn, wideBtn, rcBtn,
-      toast, toastMsg, toastMeta, toastBarWrap, toastBarFill, toastActions,
+      settingsDrawer, toast, toastMsg, toastMeta, toastBarWrap, toastBarFill, toastActions,
     });
+    ui.settingsOpen = false;
+    ui.layoutSig = '';
+    reloadButtonLayoutFromStore();
+    syncSettingsBtnStyle();
 
     attachDrag(header, { isMini: false });
     attachDrag(miniBtn, { isMini: true });
     applySavedPos();
     updateUi();
+  };
+
+  /**
+   * 依使用者儲存的跨排順序與隱藏設定，重新掛載與控制 13 顆動作按鈕及兩排容器顯示與分隔線。
+   */
+  const applyButtonLayoutAndVisibility = (eligible) => {
+    if (!ui.btnRow || !ui.mediaRow) return;
+    const layout = getActiveButtonLayout();
+    const hiddenSet = new Set(layout.hidden || []);
+    const sig = `${layout.rows[0].join(',')}|${layout.rows[1].join(',')}`;
+
+    if (ui.layoutSig !== sig) {
+      const rowEls = [ui.btnRow, ui.mediaRow];
+      layout.rows.forEach((rowIds, rowIdx) => {
+        const container = rowEls[rowIdx];
+        for (const id of rowIds) {
+          const def = BUTTON_DEF_MAP.get(id);
+          const btnEl = def ? ui[def.uiKey] : null;
+          if (btnEl) container.appendChild(btnEl);
+        }
+      });
+      ui.layoutSig = sig;
+    }
+
+    let row0Visible = 0;
+    let row1Visible = 0;
+    layout.rows.forEach((rowIds, rowIdx) => {
+      for (const id of rowIds) {
+        const def = BUTTON_DEF_MAP.get(id);
+        const btnEl = def ? ui[def.uiKey] : null;
+        if (!btnEl) continue;
+        const show = Boolean(eligible[id]) && !hiddenSet.has(id);
+        btnEl.style.display = show ? 'inline-block' : 'none';
+        if (show) {
+          if (rowIdx === 0) row0Visible++;
+          else row1Visible++;
+        }
+      }
+    });
+
+    ui.btnRow.style.display = row0Visible > 0 ? 'flex' : 'none';
+    ui.mediaRow.style.display = row1Visible > 0 ? 'flex' : 'none';
+    const showDivider = row0Visible > 0 && row1Visible > 0;
+    ui.mediaRow.style.borderTop = showDivider ? '1px solid rgba(255,255,255,0.1)' : 'none';
+    ui.mediaRow.style.paddingTop = showDivider ? '4px' : '0px';
+  };
+
+  const applyVideoAutoCollapseSetting = (rawMs) => {
+    const nextMs = setVideoAutoCollapseMs(rawMs);
+    if (nextMs === 0) {
+      videoAutoCollapseState.key = '';
+      videoAutoCollapseState.playedMs = 0;
+      videoAutoCollapseState.collapsedKey = '';
+      videoAutoCollapseState.cancelledKey = '';
+      stopVideoAutoCollapseTimer();
+      showToast('✓ 已停用純影片頁自動收合');
+    } else {
+      cancelVideoAutoCollapseForCurrentVideo();
+      showToast(`✓ 已設定純影片頁播放 ${nextMs / 1000} 秒後自動收合（下支影片或重整生效）`);
+    }
+    if (ui.settingsOpen) renderSettingsDrawer();
+  };
+
+  const moveLayoutButton = (id, fromRow, delta) => {
+    const cur = getActiveButtonLayout();
+    const rows = [cur.rows[0].slice(), cur.rows[1].slice()];
+    const idx = rows[fromRow].indexOf(id);
+    if (idx < 0) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= rows[fromRow].length) return;
+    const [item] = rows[fromRow].splice(idx, 1);
+    rows[fromRow].splice(targetIdx, 0, item);
+    saveButtonLayout({ v: 1, rows, hidden: cur.hidden.slice() });
+    updateUi();
+    if (ui.settingsOpen) renderSettingsDrawer();
+  };
+
+  const moveLayoutButtonAcrossRows = (id, fromRow) => {
+    const cur = getActiveButtonLayout();
+    const rows = [cur.rows[0].slice(), cur.rows[1].slice()];
+    const idx = rows[fromRow].indexOf(id);
+    if (idx < 0) return;
+    const [item] = rows[fromRow].splice(idx, 1);
+    rows[1 - fromRow].push(item);
+    saveButtonLayout({ v: 1, rows, hidden: cur.hidden.slice() });
+    updateUi();
+    if (ui.settingsOpen) renderSettingsDrawer();
+  };
+
+  const toggleLayoutButtonVisible = (id, show) => {
+    const cur = getActiveButtonLayout();
+    const hiddenSet = new Set(cur.hidden);
+    if (show) hiddenSet.delete(id);
+    else hiddenSet.add(id);
+    saveButtonLayout({ v: 1, rows: [cur.rows[0].slice(), cur.rows[1].slice()], hidden: [...hiddenSet] });
+    updateUi();
+    if (ui.settingsOpen) renderSettingsDrawer();
+  };
+
+  const handleResetButtonLayoutOnly = () => {
+    resetButtonLayout();
+    updateUi();
+    if (ui.settingsOpen) renderSettingsDrawer();
+    showToast('✓ 已還原按鈕預設顯示與位置（自動收合秒數維持不變）');
+  };
+
+  const resetAllPanelSettings = () => {
+    resetButtonLayout();
+    setVideoAutoCollapseMs(DEFAULT_VIDEO_AUTO_COLLAPSE_MS);
+    videoAutoCollapseState.playedMs = 0;
+    videoAutoCollapseState.collapsedKey = '';
+    cancelVideoAutoCollapseForCurrentVideo();
+    updateUi();
+    if (ui.settingsOpen) renderSettingsDrawer();
+    showToast('✓ 已還原全部面板設定（預設按鈕配置＋自動收合 8 秒）');
+  };
+
+  const setSettingsOpen = (open) => {
+    ui.settingsOpen = Boolean(open);
+    if (!ui.settingsDrawer) return;
+    if (ui.settingsOpen) {
+      cancelVideoAutoCollapseForCurrentVideo();
+      renderSettingsDrawer();
+      ui.settingsDrawer.style.display = 'flex';
+    } else {
+      ui.settingsDrawer.style.display = 'none';
+    }
+    syncSettingsBtnStyle();
+    const savedPos = loadSavedPos();
+    if (savedPos) clampAndApplyPos(savedPos.left, savedPos.top);
+  };
+
+  const toggleSettingsDrawer = () => {
+    setSettingsOpen(!ui.settingsOpen);
+  };
+
+  const handleOpenPanelSettings = () => {
+    if (!ui.root || !document.body?.contains(ui.root)) mountUi();
+    if (ui.userCollapsed || ui.panel?.style.display === 'none') setCollapsed(false, true);
+    setSettingsOpen(true);
+  };
+
+  const handleResetAllPanelSettingsWithConfirm = () => {
+    if (!confirm('確定要還原全部面板設定（按鈕顯示／跨排位置＋純影片頁自動收合 8 秒）嗎？')) return;
+    resetAllPanelSettings();
+  };
+
+  const renderAutoCollapseSettingsSection = (curMs) => {
+    const sec = makeEl('div', { display: 'flex', flexDirection: 'column', gap: '5px' });
+    sec.appendChild(makeEl('div', { fontWeight: '700', color: '#9dd9ff' }, '⏱️ 純影片頁自動收合（/video/... 播放時）'));
+
+    const presetRow = makeEl('div', { display: 'flex', gap: '4px', flexWrap: 'wrap' });
+    const presets = [
+      { label: '停用(0s)', ms: 0 },
+      { label: '3s', ms: 3000 },
+      { label: '5s', ms: 5000 },
+      { label: '8s(預設)', ms: 8000 },
+      { label: '15s', ms: 15000 },
+      { label: '30s', ms: 30000 },
+    ];
+    for (const p of presets) {
+      const active = curMs === p.ms;
+      const chip = makeBtn(p.label, active ? '#0e7490' : '#2a2a35', () => applyVideoAutoCollapseSetting(p.ms));
+      Object.assign(chip.style, {
+        padding: '3px 6px',
+        fontSize: '11px',
+        border: active ? '1px solid #7dd3fc' : '1px solid rgba(255,255,255,0.16)',
+      });
+      presetRow.appendChild(chip);
+    }
+    sec.appendChild(presetRow);
+
+    const customRow = makeEl('div', { display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' });
+    customRow.appendChild(makeEl('span', { color: '#ccc' }, '自訂：'));
+    const numInput = document.createElement('input');
+    numInput.type = 'number';
+    numInput.min = '0';
+    numInput.max = String(MAX_VIDEO_AUTO_COLLAPSE_SEC);
+    numInput.step = '1';
+    numInput.value = String(Math.round(curMs / 1000));
+    Object.assign(numInput.style, {
+      width: '62px', padding: '2px 5px', borderRadius: '5px',
+      border: '1px solid rgba(255,255,255,0.22)', background: 'rgba(255,255,255,0.08)',
+      color: '#fff', fontSize: '11px', userSelect: 'text',
+    });
+    const submitCustomSec = () => {
+      const rawText = String(numInput.value ?? '').trim();
+      if (!rawText) {
+        showToast(`請輸入 0～${MAX_VIDEO_AUTO_COLLAPSE_SEC} 的有效秒數（0 = 停用）`, true);
+        return;
+      }
+      const secNum = Number(rawText);
+      if (!Number.isFinite(secNum)) {
+        showToast(`請輸入 0～${MAX_VIDEO_AUTO_COLLAPSE_SEC} 的有效秒數（0 = 停用）`, true);
+        return;
+      }
+      applyVideoAutoCollapseSetting(secNum <= 0 ? 0 : secNum * 1000);
+    };
+    for (const evtName of ['keydown', 'keyup', 'keypress']) {
+      numInput.addEventListener(evtName, (e) => {
+        e.stopPropagation();
+        if (evtName === 'keydown' && e.key === 'Enter') {
+          e.preventDefault();
+          submitCustomSec();
+        }
+      });
+    }
+    numInput.addEventListener('click', (e) => e.stopPropagation());
+    numInput.addEventListener('mousedown', (e) => e.stopPropagation());
+    const applyBtn = makeBtn('套用', '#0077b6', submitCustomSec);
+    Object.assign(applyBtn.style, { padding: '2px 8px', fontSize: '11px' });
+    customRow.append(numInput, makeEl('span', { color: '#ccc' }, '秒'), applyBtn);
+    sec.appendChild(customRow);
+    return sec;
+  };
+
+  const renderLayoutSettingsSection = () => {
+    const layout = getActiveButtonLayout();
+    const hiddenSet = new Set(layout.hidden || []);
+    const sec = makeEl('div', {
+      display: 'flex', flexDirection: 'column', gap: '6px',
+      paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.12)',
+    });
+
+    const head = makeEl('div', { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' });
+    head.appendChild(makeEl('div', { fontWeight: '700', color: '#ffb3c9' }, '🎛️ 按鈕顯示與位置（可跨排）'));
+    const resetBtn = makeBtn('↺ 還原按鈕預設', '#3a3a46', handleResetButtonLayoutOnly);
+    Object.assign(resetBtn.style, { padding: '2px 6px', fontSize: '10.5px' });
+    resetBtn.title = '僅還原按鈕預設順序與顯示狀態，不動自動收合秒數';
+    head.appendChild(resetBtn);
+    sec.appendChild(head);
+
+    const rowTitles = ['第一排', '第二排'];
+    const moveActionStyle = { padding: '1px 5px', fontSize: '10.5px', lineHeight: '1.2' };
+
+    layout.rows.forEach((ids, rowIdx) => {
+      const group = makeEl('div', { display: 'flex', flexDirection: 'column', gap: '3px' });
+      group.appendChild(makeEl('div', { color: '#9ca3af', fontWeight: '600', fontSize: '10.5px' }, rowTitles[rowIdx]));
+      if (!ids.length) {
+        group.appendChild(makeEl('div', { color: '#6b7280', fontStyle: 'italic', paddingLeft: '4px' }, '(本排目前無按鈕)'));
+      } else {
+        ids.forEach((id, idx) => {
+          const def = BUTTON_DEF_MAP.get(id);
+          if (!def) return;
+          const hidden = hiddenSet.has(id);
+          const item = makeEl('div', {
+            display: 'flex', alignItems: 'center', gap: '4px',
+            padding: '2px 4px', borderRadius: '4px',
+            background: 'rgba(255,255,255,0.04)',
+          });
+
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = !hidden;
+          cb.style.cursor = 'pointer';
+          cb.addEventListener('click', (e) => e.stopPropagation());
+          cb.addEventListener('change', () => toggleLayoutButtonVisible(id, Boolean(cb.checked)));
+
+          const labelEl = makeEl('span', {
+            flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            color: hidden ? '#777' : '#f4f4f6', opacity: hidden ? '0.6' : '1',
+          }, def.label);
+          const tagEl = makeEl('span', {
+            padding: '1px 4px', borderRadius: '3px', fontSize: '10px',
+            background: 'rgba(255,255,255,0.08)', color: '#9ca3af', whiteSpace: 'nowrap',
+          }, def.contextTag);
+
+          const upBtn = makeBtn('↑', '#2f2f3b', () => moveLayoutButton(id, rowIdx, -1));
+          Object.assign(upBtn.style, moveActionStyle);
+          upBtn.disabled = idx === 0;
+          if (upBtn.disabled) upBtn.style.opacity = '0.35';
+
+          const downBtn = makeBtn('↓', '#2f2f3b', () => moveLayoutButton(id, rowIdx, 1));
+          Object.assign(downBtn.style, moveActionStyle);
+          downBtn.disabled = idx === ids.length - 1;
+          if (downBtn.disabled) downBtn.style.opacity = '0.35';
+
+          const crossBtn = makeBtn(rowIdx === 0 ? '↓二排' : '↑一排', '#3a3a46', () => moveLayoutButtonAcrossRows(id, rowIdx));
+          Object.assign(crossBtn.style, moveActionStyle);
+
+          item.append(cb, labelEl, tagEl, upBtn, downBtn, crossBtn);
+          group.appendChild(item);
+        });
+      }
+      sec.appendChild(group);
+    });
+    return sec;
+  };
+
+  const renderSettingsDrawer = () => {
+    const drawer = ui.settingsDrawer;
+    if (!drawer) return;
+    const prevScroll = drawer.scrollTop || 0;
+    while (drawer.firstChild) drawer.removeChild(drawer.firstChild);
+
+    drawer.appendChild(renderAutoCollapseSettingsSection(getVideoAutoCollapseMs()));
+    drawer.appendChild(renderLayoutSettingsSection());
+
+    const footer = makeEl('div', {
+      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px',
+      paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.12)',
+    });
+    const resetAllBtn = makeBtn('↺ 還原全部預設', '#5a2431', () => {
+      resetAllPanelSettings();
+    });
+    Object.assign(resetAllBtn.style, { padding: '3px 8px', fontSize: '11px' });
+    const doneBtn = makeBtn('✓ 完成', '#1f6f4a', () => setSettingsOpen(false));
+    Object.assign(doneBtn.style, { padding: '3px 10px', fontSize: '11px' });
+    footer.append(resetAllBtn, doneBtn);
+    drawer.appendChild(footer);
+    drawer.scrollTop = prevScroll;
   };
 
   const updateMediaRow = (bundle) => {
@@ -4531,16 +4993,19 @@
     const pCount = photos.length;
     const lCount = liveVideos.length;
     const hasCoverOnly = !pCount && !lCount && Boolean(videoCoverPhoto);
+    const hasMediaContext = pCount > 0 || lCount > 0 || hasCoverOnly || isVideoPage;
 
-    if (!pCount && !lCount && !hasCoverOnly && !isVideoPage) {
-      ui.mediaRow.style.display = 'none';
-      return;
-    }
-    ui.mediaRow.style.display = 'flex';
+    const eligible = {
+      wide: Boolean(isVideoPage),
+      rc: Boolean(hasMediaContext),
+      openPhotos: Boolean(hasCoverOnly || pCount > 0),
+      savePhotos: Boolean(hasCoverOnly || pCount > 0),
+      saveLive: Boolean(!hasCoverOnly && lCount > 0),
+      saveAll: Boolean(!hasCoverOnly && pCount > 0 && lCount > 0),
+    };
 
-    if (isVideoPage && ui.wideBtn) {
+    if (eligible.wide && ui.wideBtn) {
       const autoWideOn = getAutoWidescreen();
-      ui.wideBtn.style.display = 'inline-block';
       ui.wideBtn.textContent = autoWideOn ? '🖥️ 自動寬屏:開' : '🖥️ 自動寬屏:關';
       ui.wideBtn.style.background = autoWideOn ? '#1f6f4a' : '#3a3a46';
       ui.wideBtn.style.border = autoWideOn ? '1px solid #86efac' : '1px solid rgba(255,255,255,0.18)';
@@ -4548,13 +5013,10 @@
       ui.wideBtn.title = autoWideOn
         ? '目前開啟｜點擊關閉影片／番劇頁自動寬屏模式'
         : '目前關閉｜點擊開啟影片／番劇頁狀態感知自動寬屏（會先偵測寬屏狀態，避免重複切換縮回小窗）';
-    } else if (ui.wideBtn) {
-      ui.wideBtn.style.display = 'none';
     }
 
-    if (ui.rcBtn) {
+    if (eligible.rc && ui.rcBtn) {
       const rcOn = getUnlockRightClick();
-      ui.rcBtn.style.display = 'inline-block';
       ui.rcBtn.textContent = rcOn ? '🔓 右鍵解鎖:開' : '🔒 右鍵解鎖:關';
       ui.rcBtn.style.background = rcOn ? '#1f6f4a' : '#3a3a46';
       ui.rcBtn.style.border = rcOn ? '1px solid #86efac' : '1px solid rgba(255,255,255,0.18)';
@@ -4564,9 +5026,9 @@
         : '目前關閉（已恢復 B 站播放器與頁面原生右鍵選單）｜點擊啟用解除圖片／影片右鍵限制';
     }
 
+    if (!hasMediaContext) return eligible;
+
     if (hasCoverOnly) {
-      ui.openPhotosBtn.style.display = 'inline-block';
-      ui.savePhotosBtn.style.display = 'inline-block';
       ui.openPhotosBtn.textContent = '🖼️ 背景開封面';
       ui.openPhotosBtn.style.background = '#0077b6';
       ui.savePhotosBtn.disabled = downloadBusy;
@@ -4576,17 +5038,13 @@
       ui.savePhotosBtn.style.background = '#2b593f';
       ui.savePhotosBtn.style.border = '1px solid rgba(255,255,255,0.18)';
       ui.savePhotosBtn.style.boxShadow = 'none';
-      ui.saveLiveBtn.style.display = 'none';
-      ui.saveAllBtn.style.display = 'none';
-      return;
+      return eligible;
     }
 
     const recommendBatchSave = pCount >= PHOTO_RECOMMEND_THRESHOLD;
     const singleLightboxLabel = isLightbox && !post && pCount === 1;
 
     if (pCount > 0) {
-      ui.openPhotosBtn.style.display = 'inline-block';
-      ui.savePhotosBtn.style.display = 'inline-block';
       ui.openPhotosBtn.textContent = singleLightboxLabel ? '🖼️ 背景開此原圖' : `🖼️ 背景開原圖 (${pCount}張)`;
       ui.openPhotosBtn.style.background = recommendBatchSave ? '#3a3a46' : '#0077b6';
 
@@ -4611,28 +5069,21 @@
           ui.savePhotosBtn.style.boxShadow = 'none';
         }
       }
-    } else {
-      ui.openPhotosBtn.style.display = 'none';
-      ui.savePhotosBtn.style.display = 'none';
     }
 
     if (lCount > 0) {
-      ui.saveLiveBtn.style.display = 'inline-block';
       ui.saveLiveBtn.textContent = downloadBusy ? '⏳ 下載中...' : `🎞️ 另存 Live (${lCount}部)`;
       ui.saveLiveBtn.disabled = downloadBusy;
       ui.saveLiveBtn.style.opacity = downloadBusy ? '0.7' : '1';
-    } else {
-      ui.saveLiveBtn.style.display = 'none';
     }
 
     if (pCount > 0 && lCount > 0) {
-      ui.saveAllBtn.style.display = 'inline-block';
       ui.saveAllBtn.textContent = downloadBusy ? '⏳ 處理中...' : `📦 全部另存 (${pCount + lCount})`;
       ui.saveAllBtn.disabled = downloadBusy;
       ui.saveAllBtn.style.opacity = downloadBusy ? '0.7' : '1';
-    } else {
-      ui.saveAllBtn.style.display = 'none';
     }
+
+    return eligible;
   };
 
   let lastFeedActive = false;
@@ -4747,14 +5198,22 @@
     }
 
     // 乾淨網址與多P按鈕
+    const row0Eligible = {
+      url: true,
+      fullSeries: Boolean(hasVideoTarget && isVideoPage && cleanUrls.p > 1),
+      authorUrl: true,
+      linkedVid: Boolean(!hasVideoTarget && linkedVideos.length > 0),
+      markDl: true,
+      dump: true,
+      api: true,
+    };
+
     if (hasVideoTarget) {
       ui.urlBtn.textContent = isVideoPage && cleanUrls.p > 1 ? `🔗 複製網址 (P${cleanUrls.p})` : '🔗 複製乾淨網址';
       ui.urlBtn.style.background = '#00aeec';
-      ui.fullSeriesBtn.style.display = isVideoPage && cleanUrls.p > 1 ? 'inline-block' : 'none';
     } else {
       ui.urlBtn.textContent = '🔗 複製網址';
       ui.urlBtn.style.background = '#3a3a46';
-      ui.fullSeriesBtn.style.display = 'none';
     }
 
     // 作者空間乾淨網址按鈕
@@ -4765,11 +5224,8 @@
       : '本頁尚未偵測到作者空間 UID';
 
     // 動態附帶影片按鈕
-    if (!hasVideoTarget && linkedVideos.length > 0) {
-      ui.linkedVidBtn.style.display = 'inline-block';
+    if (row0Eligible.linkedVid) {
       ui.linkedVidBtn.textContent = linkedVideos.length > 1 ? `🎬 複製附帶影片 (${linkedVideos.length})` : '🎬 複製附帶影片';
-    } else {
-      ui.linkedVidBtn.style.display = 'none';
     }
 
     // 標記已下載按鈕（複製影片網址後高亮提示）
@@ -4780,7 +5236,8 @@
     ui.markDlBtn.style.border = justCopied ? '1px solid #86efac' : '1px solid rgba(255,255,255,0.18)';
     ui.markDlBtn.style.boxShadow = justCopied ? '0 0 8px rgba(22, 163, 74, 0.55)' : 'none';
 
-    updateMediaRow(bundle);
+    const row1Eligible = updateMediaRow(bundle);
+    applyButtonLayoutAndVisibility({ ...row0Eligible, ...row1Eligible });
 
     const hasAnything = hasVideoTarget || photos.length > 0 || liveVideos.length > 0 || linkedVideos.length > 0;
     const dateBadge = fmtDateCompact(createdAt);
@@ -4973,7 +5430,7 @@
     }
   };
 
-  // ====== 純影片頁 (/video/...) 播放滿 VIDEO_AUTO_COLLAPSE_MS 後靜默自動收合（背景計時不顯示於前景）======
+  // ====== 純影片頁 (/video/...) 播放滿指定時間後靜默自動收合（背景計時不顯示於前景）======
   const isPureVideoPage = () =>
     /^www\.bilibili\.com$/i.test(location.hostname) &&
     /^\/video\/(?:BV[0-9A-Za-z]{10}|av\d+)(?:\/|$)/i.test(stripBiliLocalePrefix(location.pathname));
@@ -5029,7 +5486,8 @@
   };
 
   const tickVideoAutoCollapse = () => {
-    if (!(VIDEO_AUTO_COLLAPSE_MS > 0) || !isPureVideoPage()) {
+    const autoCollapseMs = getVideoAutoCollapseMs();
+    if (!(autoCollapseMs > 0) || !isPureVideoPage()) {
       stopVideoAutoCollapseTimer();
       return;
     }
@@ -5049,6 +5507,10 @@
       stopVideoAutoCollapseTimer();
       return;
     }
+    if (ui.settingsOpen) {
+      videoAutoCollapseState.lastTickAt = 0;
+      return;
+    }
     if (ui.userCollapsed || ui.panel?.style.display === 'none') {
       videoAutoCollapseState.lastTickAt = 0;
       return;
@@ -5063,7 +5525,7 @@
     }
     videoAutoCollapseState.lastTickAt = now;
 
-    if (videoAutoCollapseState.playedMs >= VIDEO_AUTO_COLLAPSE_MS) {
+    if (videoAutoCollapseState.playedMs >= autoCollapseMs) {
       if (downloadBusy) return;
       videoAutoCollapseState.collapsedKey = key;
       stopVideoAutoCollapseTimer();
@@ -5073,7 +5535,8 @@
 
   const syncVideoAutoCollapseRoute = () => {
     const key = getPureVideoAutoCollapseKey();
-    if (!(VIDEO_AUTO_COLLAPSE_MS > 0) || !key) {
+    const autoCollapseMs = getVideoAutoCollapseMs();
+    if (!(autoCollapseMs > 0) || !key) {
       videoAutoCollapseState.key = '';
       videoAutoCollapseState.playedMs = 0;
       videoAutoCollapseState.collapsedKey = '';
@@ -5110,7 +5573,9 @@
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
+        reloadButtonLayoutFromStore();
         updateUi();
+        if (ui.settingsOpen) renderSettingsDrawer();
         scheduleAutoWidescreen();
       }
     });
@@ -5195,6 +5660,8 @@
   GM_registerMenuCommand('↩️ 清除本篇「已下載」標記', handleClearCurrentDownloaded);
   GM_registerMenuCommand('📋 複製本頁媒體與格式報告', handleDumpToClipboard);
   GM_registerMenuCommand('⚠️ 手動單次補查 API（含冷卻與熔斷保護）', handleManualApiLookup);
+  GM_registerMenuCommand('⚙️ 面板設定（自訂按鈕顯示/位置・自動收合秒數）', handleOpenPanelSettings);
+  GM_registerMenuCommand('↺ 重置面板設定（還原按鈕預設佈局＋自動收合 8 秒）', handleResetAllPanelSettingsWithConfirm);
   GM_registerMenuCommand('⚙️ 切換「複製影片網址時自動標記已下載」', handleToggleAutoMarkVideo);
   GM_registerMenuCommand('🖥️ 切換「影片頁自動寬屏模式」(預設關閉)', handleToggleAutoWidescreen);
   GM_registerMenuCommand('🔓 切換解除圖片／影片右鍵限制', handleToggleRightClick);
