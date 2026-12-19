@@ -3,7 +3,7 @@
 // @name:zh-CN         Bilibili 最高画质下载栏（原图・长图・Live图・干净BV网址・已下载记忆）
 // @name:en            Bilibili Passive Media Helper (Lossless Photos, LivePhoto, Clean BV URL & Local Memory)
 // @namespace          local.bilibili.media
-// @version            1.2.1
+// @version            1.2.2
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/bili-passive-helper
@@ -616,7 +616,7 @@
     videosByKey: new Map(),     // "BV..." / "av..." / "ep..." / "ss..." -> VideoRecord
     imgPathToPostId: new Map(), // normalizedImagePathKey -> postId（供動態流燈箱反查原博）
     videoKeyToPostId: new Map(), // "BV..." / "av..." / "ep..." / "ss..." -> postId（供動態流影片卡片反查完整快取）
-    passiveLiveByPage: new Map(), // pageKey -> [LiveItem]（相簿 DOM <video> 被動兜底）
+    passiveLiveByPage: new Map(), // post:<id> | img:<pathKey> -> [LiveItem]（相簿 DOM <video> 被動兜底）
   };
 
   const apiState = {
@@ -1554,10 +1554,21 @@
     return found || inlineFound;
   };
 
-  // 被動兜底：監聽 opus／動態相簿容器內 Live Photo <video> 載入（明確排除主播放器）
+  const extractImagePathKeyFromEl = (img) => {
+    if (!img) return '';
+    const raw = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+    if (!raw || isNonContentBiliImage(raw)) return '';
+    return normalizedImagePathKey(raw);
+  };
+
+  // 被動兜底：監聽 opus／動態相簿容器內 Live Photo <video> 載入（明確排除主播放器與影片卡片）
   const recordPassiveLiveFromElement = (videoEl) => {
     if (!videoEl || videoEl.tagName !== 'VIDEO') return;
-    if (videoEl.closest('#bilibili-player, .bpx-player-video-wrap, .bpx-player-container, .bilibili-player-video, [class*="bpx-player"]')) {
+    if (
+      videoEl.closest(
+        '#bilibili-player, .bpx-player-video-wrap, .bpx-player-container, .bilibili-player-video, [class*="bpx-player"], .bili-dyn-card-video, .bili-dyn-card-pgc'
+      )
+    ) {
       return;
     }
     const inAlbum = Boolean(
@@ -1570,19 +1581,79 @@
     const url = normalizeUrl(raw);
     if (!isValidBiliLiveUrl(url)) return;
 
-    const pageKey = pageId.id || location.pathname;
-    const arr = cache.passiveLiveByPage.get(pageKey) || [];
+    // 精準歸屬到貼文 ID 或圖片路徑鍵，禁止在動態流／空間頁退回 location.pathname（例如 "/"）造成跨篇污染
+    let ownerKey = '';
+    let linkedPathKey = '';
+
+    const posterRaw = videoEl.getAttribute('poster') || videoEl.poster || '';
+    if (posterRaw && !isNonContentBiliImage(posterRaw)) {
+      linkedPathKey = normalizedImagePathKey(posterRaw);
+    }
+
+    if ((pageId.kind === 'opus' || pageId.kind === 'dynamic') && pageId.id) {
+      ownerKey = `post:${pageId.id}`;
+    } else {
+      const card = videoEl.closest('.bili-dyn-item, .bili-dyn-list__item, [data-did]');
+      const inRepost = Boolean(videoEl.closest('.bili-dyn-content__orig.reference'));
+      let resolvedPostId = linkedPathKey ? cache.imgPathToPostId.get(linkedPathKey) || '' : '';
+
+      // 先從同張 Live 預覽／看圖器容器抓對應圖片，再退回同卡片正文圖反查 postId
+      const slideBox = videoEl.closest(
+        '.bili-album__watch__content, .bili-album__watch, .bili-dyn-gallery__watch, .bili-album__preview__picture, [class*="live-photo"], [class*="livephoto"], [role="dialog"], .bili-modal'
+      );
+      if (!linkedPathKey && slideBox) {
+        for (const img of slideBox.querySelectorAll('img')) {
+          if (img.closest('.bili-dyn-item__avatar, .dyn-orig-author__face, .bili-rich-text-emoji, .bili-dyn-item__ornament')) continue;
+          const pk = extractImagePathKeyFromEl(img);
+          if (pk) {
+            linkedPathKey = pk;
+            if (!resolvedPostId) resolvedPostId = cache.imgPathToPostId.get(pk) || '';
+            break;
+          }
+        }
+      }
+
+      if (!resolvedPostId && card) {
+        const searchRoot = inRepost
+          ? card.querySelector('.bili-dyn-content__orig.reference') || card
+          : card;
+        for (const img of searchRoot.querySelectorAll('.bili-album img, .bili-dyn-pic img, .bili-dyn-gallery__image img')) {
+          if (!inRepost && img.closest('.bili-dyn-content__orig.reference')) continue;
+          const pk = extractImagePathKeyFromEl(img);
+          if (!pk) continue;
+          const pid = cache.imgPathToPostId.get(pk);
+          if (pid) {
+            resolvedPostId = pid;
+            break;
+          }
+        }
+        if (!resolvedPostId) {
+          resolvedPostId = extractFeedCardMeta(card, inRepost).postId || '';
+        }
+      }
+
+      if (resolvedPostId) ownerKey = `post:${resolvedPostId}`;
+      else if (linkedPathKey) ownerKey = `img:${linkedPathKey}`;
+    }
+
+    if (!ownerKey) return;
+
+    if (!cache.passiveLiveByPage.has(ownerKey) && cache.passiveLiveByPage.size > 200) {
+      const firstKey = cache.passiveLiveByPage.keys().next().value;
+      if (firstKey) cache.passiveLiveByPage.delete(firstKey);
+    }
+    const arr = cache.passiveLiveByPage.get(ownerKey) || [];
     if (!arr.some((x) => x.url === url)) {
       arr.push({
         url,
         fallbackUrls: [],
         pathKey: (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return url; } })(),
-        linkedPathKey: '',
+        linkedPathKey,
         slideIndex: arr.length + 1,
         ext: guessVideoExt(url, 'mp4'),
         source: 'DOM/LiveVideo',
       });
-      cache.passiveLiveByPage.set(pageKey, arr);
+      cache.passiveLiveByPage.set(ownerKey, arr);
       scheduleUiUpdate();
     }
   };
@@ -2204,12 +2275,31 @@
       }];
     }
 
-    // Live Photo 短片（合併 API 與 DOM <video> 被動兜底）
+    // Live Photo 短片（合併 API 與 DOM <video> 被動兜底，僅依貼文 ID 或圖片路徑鍵比對）
     const liveVideos = post?.liveVideos ? [...post.liveVideos] : [];
-    const domLives = cache.passiveLiveByPage.get(pageId.id || location.pathname) || [];
-    for (const dlv of domLives) {
-      if (!liveVideos.some((x) => x.url === dlv.url || (x.pathKey && x.pathKey === dlv.pathKey))) {
-        liveVideos.push(dlv);
+    const shouldMergeDomLives =
+      !isFeedVideo &&
+      pageId.kind !== 'video' &&
+      pageId.kind !== 'bangumi' &&
+      pageId.kind !== 'read';
+    if (shouldMergeDomLives) {
+      const liveLookupKeys = [];
+      const pushLiveKey = (k) => { if (k && !liveLookupKeys.includes(k)) liveLookupKeys.push(k); };
+      if (post?.id) pushLiveKey(`post:${post.id}`);
+      if (post?.mediaOriginId) pushLiveKey(`post:${post.mediaOriginId}`);
+      if (lightbox?.postId) pushLiveKey(`post:${lightbox.postId}`);
+      if (pageId.id && (pageId.kind === 'opus' || pageId.kind === 'dynamic')) pushLiveKey(`post:${pageId.id}`);
+      if (lightbox?.pathKey) pushLiveKey(`img:${lightbox.pathKey}`);
+      for (const ph of photos) {
+        if (ph?.pathKey) pushLiveKey(`img:${ph.pathKey}`);
+      }
+      for (const lk of liveLookupKeys) {
+        const domLives = cache.passiveLiveByPage.get(lk) || [];
+        for (const dlv of domLives) {
+          if (!liveVideos.some((x) => x.url === dlv.url || (x.pathKey && x.pathKey === dlv.pathKey))) {
+            liveVideos.push(dlv);
+          }
+        }
       }
     }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2] - 2026-12-19
+### Fixed
+- **動態流切換貼文後殘留上一篇 Live Photo 按鈕**：修復在動態首頁（`t.bilibili.com/`）與空間動態頁瀏覽含 Live Photo 貼文後，切換至其他無 Live 圖的動態或影片卡片時，因 DOM `<video>` 被動兜底快取退回 `location.pathname`（如 `"/"`）而殘留「🎞️ 另存 Live」／「📦 全部另存」按鈕的問題；改為嚴格綁定至貼文 ID（`post:<id>`）或圖片路徑鍵（`img:<pathKey>`），並於影片／番劇／專欄與動態流影片卡片跳過合併。
+
+### Improved
+- **DOM Live 兜底排除與記憶體控制**：DOM Live 兜底額外排除 `.bili-dyn-card-video` / `.bili-dyn-card-pgc` 並加入快取筆數上限（200 筆），兼顧轉發原博歸屬與長時間瀏覽記憶體控制。
+
 ## [1.2.1] - 2026-12-17
 ### Added
 - **Bilibili 國際／多語系路徑前綴支援**：擴充 `@match` 規則並新增 `stripBiliLocalePrefix()` 與 `extractSpaceUidFromHref()`，完整支援 `www.bilibili.com/<locale>/...`（如 `/zh-Hant/video/...`、`/zh-Hans/`、`/en/`、`/ja/` 等 BCP-47 語系前綴）、`space.bilibili.com/<locale>/<uid>`、`t.bilibili.com/<locale>/...` 與 `m.bilibili.com/<locale>/...`，涵蓋頁面解析、純影片頁 8 秒自動收合、自動寬屏、同源背景檢視器與作者空間 UID 擷取，並於複製乾淨網址／作者空間網址時自動去除語系前綴輸出標準網址。
