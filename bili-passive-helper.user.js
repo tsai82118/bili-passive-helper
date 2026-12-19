@@ -3,7 +3,7 @@
 // @name:zh-CN         Bilibili 最高画质下载栏（原图・长图・Live图・干净BV网址・已下载记忆）
 // @name:en            Bilibili Passive Media Helper (Lossless Photos, LivePhoto, Clean BV URL & Local Memory)
 // @namespace          local.bilibili.media
-// @version            1.2.2
+// @version            1.2.3
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/bili-passive-helper
@@ -4135,7 +4135,7 @@
     privBadge: null, dlBadge: null, badge: null,
     info: null, hint: null, hintText: null,
     urlBtn: null, fullSeriesBtn: null, authorUrlBtn: null, linkedVidBtn: null, markDlBtn: null, apiBtn: null,
-    mediaRow: null, wideBtn: null, rcBtn: null, openPhotosBtn: null, savePhotosBtn: null, saveLiveBtn: null, saveAllBtn: null,
+    mediaRow: null, openPhotosBtn: null, savePhotosBtn: null, saveLiveBtn: null, saveAllBtn: null, wideBtn: null, rcBtn: null,
     toast: null, toastMsg: null, toastMeta: null, toastBarWrap: null, toastBarFill: null,
     toastActions: null, toastTimer: null, stickyToastOwnerKey: '',
     userCollapsed: false, miniWasDragged: false,
@@ -4471,12 +4471,6 @@
       display: 'none', gap: '5px', flexWrap: 'wrap',
       paddingTop: '4px', borderTop: '1px solid rgba(255,255,255,0.1)',
     });
-    const wideBtn = makeBtn('🖥️ 自動寬屏:關', '#3a3a46', () => handleToggleAutoWidescreen());
-    wideBtn.style.display = 'none';
-    wideBtn.title = '目前關閉｜點擊開啟影片／番劇頁狀態感知自動寬屏（會先偵測寬屏狀態，避免重複切換縮回小窗）';
-    const rcBtn = makeBtn('🔓 右鍵解鎖:開', '#1f6f4a', () => handleToggleRightClick());
-    rcBtn.style.display = 'none';
-    rcBtn.title = '目前開啟｜解除圖片／影片右鍵限制（注意：會覆蓋 B 站播放器窗格自身右鍵選單；點此可關閉恢復原生右鍵）';
     const openPhotosBtn = makeBtn('🖼️ 背景開原圖', '#0077b6', handleOpenPhotosOrCover);
     openPhotosBtn.title = '於同源背景分頁開啟無損原圖（自動附帶 Referer 繞防盜鏈，支援 1:1 縮放與 Ctrl+S）';
     const savePhotosBtn = makeBtn('💾 另存全部照片', '#2b593f', handleDownloadPhotosOrCover);
@@ -4485,7 +4479,13 @@
     saveLiveBtn.title = '批次另存所有 Live Photo 實況短片（保留簽名與 Referer、自動偵測 .mov/.mp4）';
     const saveAllBtn = makeBtn('📦 全部另存', '#0e7490', handleDownloadEverything);
     saveAllBtn.title = '一次依序另存本篇所有無損原圖與 Live 實況短片';
-    mediaRow.append(wideBtn, rcBtn, openPhotosBtn, savePhotosBtn, saveLiveBtn, saveAllBtn);
+    const wideBtn = makeBtn('🖥️ 自動寬屏:關', '#3a3a46', () => handleToggleAutoWidescreen());
+    wideBtn.style.display = 'none';
+    wideBtn.title = '目前關閉｜點擊開啟影片／番劇頁狀態感知自動寬屏（會先偵測寬屏狀態，避免重複切換縮回小窗）';
+    const rcBtn = makeBtn('🔓 右鍵解鎖:開', '#1f6f4a', () => handleToggleRightClick());
+    rcBtn.style.display = 'none';
+    rcBtn.title = '目前開啟｜解除圖片／影片右鍵限制（注意：會覆蓋 B 站播放器窗格自身右鍵選單；點此可關閉恢復原生右鍵）';
+    mediaRow.append(openPhotosBtn, savePhotosBtn, saveLiveBtn, saveAllBtn, wideBtn, rcBtn);
 
     const toast = makeEl('div', {
       display: 'none', flexDirection: 'column', gap: '5px',
@@ -4515,7 +4515,7 @@
     Object.assign(ui, {
       root, panel, miniBtn, privBadge, dlBadge, badge, info, hint, hintText,
       urlBtn, fullSeriesBtn, authorUrlBtn, linkedVidBtn, markDlBtn, apiBtn,
-      mediaRow, wideBtn, rcBtn, openPhotosBtn, savePhotosBtn, saveLiveBtn, saveAllBtn,
+      mediaRow, openPhotosBtn, savePhotosBtn, saveLiveBtn, saveAllBtn, wideBtn, rcBtn,
       toast, toastMsg, toastMeta, toastBarWrap, toastBarFill, toastActions,
     });
 

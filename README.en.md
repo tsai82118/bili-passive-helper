@@ -50,7 +50,7 @@ International / localized paths are also fully supported: `www.bilibili.com/<loc
   - Remains visible during and after downloads (dismissible via `✕` or cleared upon switching posts/videos), displaying a progress bar, adaptive byte units (`B`/`KB`/`MB`/`GB`), sliding-window transfer speed, CDN wait timer, and final summary (total bytes, elapsed time, average speed).
   - Reports exact failed item labels (e.g., `p1`, `p2 Live`) with **`🔄 僅重試失敗項目`** and **`🖼️ 僅在新背景頁面開啟失敗項目`** recovery buttons.
 - **Opt-In State-Aware Auto-Widescreen (Off by Default; Clean-Room Vanilla JS)**:
-  - Disabled by default and toggled directly via the **`🖥️ 自動寬屏:關` / `開`** button on video/bangumi pages (placed before **`🖼️ 背景開封面`**) or from the userscript manager menu; waits `450ms` after player controls mount so native `bpx_player_profile` settles, checks whether the player is already in widescreen / web-fullscreen / fullscreen before clicking to prevent double-toggle shrinkage, defers when `document.hidden`, and respects manual user clicks.
+  - Disabled by default and toggled directly via the **`🖥️ 自動寬屏:關` / `開`** button on video/bangumi pages (placed after **`💾 另存封面原圖`**) or from the userscript manager menu; waits `450ms` after player controls mount so native `bpx_player_profile` settles, checks whether the player is already in widescreen / web-fullscreen / fullscreen before clicking to prevent double-toggle shrinkage, defers when `document.hidden`, and respects manual user clicks.
 - **Lightbox Auto-Popup, Pure Video Auto-Collapse, Downloaded Badges & Local Memory**:
   - On dynamic waterfall feeds (`t.bilibili.com` / `space.bilibili.com`), automatically pops up when encountering album previews, fullscreen lightboxes, inline image viewers (`.bili-album__watch`), or **video/bangumi cards and video links** (focused in viewport or hovered), enabling one-click clean BV/EP & author space URL copying, lossless cover saving, and downloaded markers, then auto-collapsing when leaving media cards.
   - On pure video pages (`https://www.bilibili.com/video/...`), if no button on the helper panel has been clicked, silently auto-collapses into the `Bili ⬇` pill after **8 seconds** of actual playback (tuned for short ~30–35s clips as well as longer videos; no foreground countdown shown; pauses timing when paused, and clicking any button on the panel—or manually re-expanding—cancels auto-collapse for that video). Customize `VIDEO_AUTO_COLLAPSE_MS` at the top of the script or set it to `0` to disable.
@@ -70,12 +70,12 @@ International / localized paths are also fully supported: `www.bilibili.com/<loc
 | **`✓ 標記已下載`** / **`✓ 已標記`** | Manually records the current BV / Bangumi / Dynamic / Read item in local downloaded history. |
 | **`📋 格式`** | Copies a diagnostic report of clean URLs, video summary, cover, lossless photos, and Live clips to clipboard. |
 | **`⚠️ 查API`** / **`⚠️ 查原博`** | *Advanced / Manual*: Single official detail API lookup (5s cooldown + dedupe + circuit breaker; shows `✓ 已就緒` once loaded). |
-| **`🖥️ 自動寬屏:關`** / **`開`** | Shown only on video/bangumi pages (placed before `🖼️ 背景開封面`); toggles state-aware auto-widescreen in sync with the manager menu (off by default). |
-| **`🔓 右鍵解鎖:開`** / **`🔒 關`** | Placed right of auto-widescreen; toggles image/video right-click unlock (on by default; turn off to restore Bilibili's player pane context menu). |
 | **`🖼️ 背景開原圖`** / **`開封面`** | Opens lossless photos or the video cover in same-origin `#bili_media_viewer=` background tabs. |
 | **`💾 另存全部照片`** / **`封面原圖`** | Batch-saves all lossless original photos (highlighted `⭐` at 5+ photos) or saves the lossless video cover. |
 | **`🎞️ 另存 Live`** | Shown when Live Photos exist; batch-saves all Live short clips (auto-detecting `.mov` / `.mp4`). |
 | **`📦 全部另存`** | Shown when both photos and Live clips exist; sequentially downloads all items with per-item failure recovery. |
+| **`🖥️ 自動寬屏:關`** / **`開`** | Shown only on video/bangumi pages (placed after `💾 另存封面原圖`); toggles state-aware auto-widescreen in sync with the manager menu (off by default). |
+| **`🔓 右鍵解鎖:開`** / **`🔒 關`** | Placed at the trailing right end of the second row (right of auto-widescreen on video/bangumi pages, or right of media action buttons on photo/dynamic pages); toggles image/video right-click unlock (on by default; turn off to restore Bilibili's player pane context menu). |
 
 > [!NOTE]
 > **Video Page Behavior Notes:**
